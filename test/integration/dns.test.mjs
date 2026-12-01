@@ -128,7 +128,7 @@ server.close();
   });
 
   it('the real ioredis loads (it needs dns at load) and talks RESP to a server in the kernel', async () => {
-    assert.equal(version('ioredis'), '6.0.0');
+    assert.equal(version('ioredis'), '6.1.0');
     await jsh.kernel.writeFile(
       '/os/ioredis.js',
       `const net = require('net');
