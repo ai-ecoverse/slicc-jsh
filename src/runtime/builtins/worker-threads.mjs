@@ -29,6 +29,7 @@ export const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV');
 const kPublicPort = Symbol('kPublicPort');
 const kHandle = Symbol('kHandle');
 const WORKER_KIND = 'slicc-jsh worker';
+const { structuredClone } = globalThis;
 
 // Node 22's defaults for a worker's resourceLimits (64-bit).
 const DEFAULT_LIMITS = { maxYoungGenerationSizeMb: 48, maxOldGenerationSizeMb: 2048, codeRangeSizeMb: 0, stackSizeMb: 4 };

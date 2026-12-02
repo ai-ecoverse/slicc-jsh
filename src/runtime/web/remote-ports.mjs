@@ -37,6 +37,7 @@ import { queueMicrotask } from '../async-context.mjs';
 import { isUncloneable, uncloneable } from './uncloneable.mjs';
 
 const CLOSE = Symbol('close');
+const { structuredClone, DOMException } = globalThis;
 const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
 const isArrayBuffer = (value) => {
   try {

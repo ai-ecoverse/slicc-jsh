@@ -39,6 +39,7 @@ const kPortMark = '\u0000slicc-jsh port';
 // random source is taken before the program runs, which can't replace it.
 const randomUUID = typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID.bind(globalThis.crypto) : null;
 const random = Math.random;
+const { structuredClone, DOMException } = globalThis;
 const dateNow = Date.now;
 const clock = () => call(dateNow, Date);
 // A Map's and a Set's own entries, as structured clone reads them: by the
