@@ -33,7 +33,7 @@ fail() {
 }
 pass() { printf 'ok: %s\n' "$*"; }
 
-latest=$(curl -fsSL https://registry.npmjs.org/@ai-ecoverse/slicc-jsh/latest |
+latest=$(curl -fsSL --retry 3 https://registry.npmjs.org/@ai-ecoverse/slicc-jsh/latest |
   node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).version)')
 [ "$latest" != "$PREV" ] || fail "PREV ($PREV) is the latest; pick an older one"
 
@@ -241,7 +241,7 @@ case_uninstall() {
 
 # The registry's dist.integrity for version $1.
 integrity_of() {
-  curl -fsSL "https://registry.npmjs.org/@ai-ecoverse/slicc-jsh/$1" |
+  curl -fsSL --retry 3 "https://registry.npmjs.org/@ai-ecoverse/slicc-jsh/$1" |
     node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).dist.integrity)'
 }
 
