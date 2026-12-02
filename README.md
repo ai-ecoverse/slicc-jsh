@@ -194,7 +194,7 @@ The files in `test/integration/` are `node:test` suites on slicc-kernel's Node e
 
 Run one with `node --test --test-timeout=900000 --test-global-setup=node_modules/@ai-ecoverse/slicc-shared-web/harness/global.mjs test/integration/<file>.test.mjs`.
 
-The baselines always run on Node 22.22.0: `$NODE22` if it names that version, else `npx -y node@22.22.0` fetches it once. To record baselines:
+The baselines always run on Node 22.22.0: `$NODE22` if it names that version, else `npx -y --allow-scripts=node node@22.22.0` fetches it once. To record baselines:
 
 ```sh
 npm run golden:record        # test/golden/fixtures/, on Node 22.22.0
