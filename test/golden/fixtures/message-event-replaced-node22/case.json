@@ -1,0 +1,1 @@
+{ "description": "a program that sets the global MessageEvent to undefined, deletes it or replaces it still gets its messages, as in Node 22: a MessageChannel's, a BroadcastChannel's and a worker's, each a MessageEvent of the class jsh made (ai-ecoverse/slicc-jsh#1422)", "argv": ["script.js"], "shim": true }

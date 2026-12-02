@@ -29,6 +29,7 @@ import { nodeError } from '../node-errors.mjs';
 import { queueMicrotask } from '../async-context.mjs';
 import { isOrdinaryObject } from '../builtins/v8-serdes.mjs';
 import { isError, isUncloneable, uncloneable } from './uncloneable.mjs';
+import { createMessageEvent } from './message-event.mjs';
 
 const kInspect = Symbol.for('nodejs.util.inspect.custom');
 const kCreate = Symbol('MessagePort');
@@ -829,6 +830,8 @@ export function createPorts({
     }
   }
 
+  const MessageEvent = createMessageEvent({ MessagePort });
+
   class MessageChannel {
     constructor() {
       const [port1, port2] = MessagePort._pair();
@@ -852,7 +855,7 @@ export function createPorts({
     moveLinked = fn;
   };
 
-  return { BroadcastChannel, MessageChannel, MessagePort, receiveMessageOnPort, makePort, kPortMark, setLinkedMover };
+  return { BroadcastChannel, MessageChannel, MessageEvent, MessagePort, receiveMessageOnPort, makePort, kPortMark, setLinkedMover };
 }
 
 export function createBroadcastChannel(options) {
