@@ -193,9 +193,10 @@ export function lockedPackageTree(name) {
 function packedFiles(pkg, entry) {
   const dir = mkdtempSync(join(tmpdir(), 'jsh-locked-'));
   try {
-    const [packed] = JSON.parse(
+    const parsed = JSON.parse(
       execFileSync('npm', ['pack', `${pkg}@${entry.version}`, '--json', '--pack-destination', dir], { cwd: dir, encoding: 'utf8' })
     );
+    const packed = Array.isArray(parsed) ? parsed[0] : parsed[pkg] ?? Object.values(parsed)[0];
     if (packed.integrity !== entry.integrity) throw new Error(`${pkg}@${entry.version}: integrity ${packed.integrity} is not the lockfile's ${entry.integrity}`);
     execFileSync('tar', ['-xzf', join(dir, packed.filename), '-C', dir]);
     const out = [];
