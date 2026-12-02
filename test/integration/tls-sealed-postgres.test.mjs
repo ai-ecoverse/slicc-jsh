@@ -175,15 +175,15 @@ describe('sealed pg SCRAM channel binding against a real PostgreSQL over TLS (sl
       authMethod: 'scram-sha-256',
       onLog: (m) => log.push(String(m)),
       onError: (m) => log.push(String(m)),
-      postgresFlags: ['-c', 'ssl=on', '-c', `ssl_cert_file=${dir}/server.crt`, '-c', `ssl_key_file=${dir}/server.key`, '-c', 'listen_addresses=127.0.0.1', '-c', `unix_socket_directories=${dir}`],
+      postgresFlags: ['-c', 'ssl=on', '-c', `ssl_cert_file=${dir}/server.crt`, '-c', `ssl_key_file=${dir}/server.key`, '-c', 'listen_addresses=127.0.0.1', '-c', 'unix_socket_directories='],
     });
-    postgres.push(pg);
     try {
       await pg.initialise();
       await pg.start();
     } catch (e) {
       throw new Error(`PostgreSQL didn't start: ${e?.message ?? e}\n${log.join('')}`);
     }
+    postgres.push(pg);
     const admin = pg.getPgClient();
     await admin.connect();
     await admin.query(`CREATE ROLE own LOGIN PASSWORD '${OWN}'`);
@@ -194,6 +194,9 @@ describe('sealed pg SCRAM channel binding against a real PostgreSQL over TLS (sl
   before(async () => {
     hydrate();
     const { default: EmbeddedPostgres } = await import('embedded-postgres');
+    const exitHook = createRequire(import.meta.resolve('embedded-postgres'))('async-exit-hook');
+    exitHook.unhookEvent('beforeExit');
+    exitHook.unhookEvent('exit');
     // A leaf for both names, so a session to either verifies.
     port = await startPostgres(EmbeddedPostgres, 'public', ca.server(DB, { san: [`DNS:${DB}`, 'DNS:other-db.test'] }));
     // db.test's leaf from the private CA, at a port of its own.
