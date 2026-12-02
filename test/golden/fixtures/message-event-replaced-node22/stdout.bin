@@ -1,0 +1,13 @@
+undefined undefined
+ port 1 true true [object MessageEvent]
+ channel 2 true true [object MessageEvent]
+ worker [ 4, '[object MessageEvent]' ]
+deleted undefined
+ port 1 true true [object MessageEvent]
+ channel 2 true true [object MessageEvent]
+ worker [ 4, '[object MessageEvent]' ]
+replaced function
+ port 1 true true [object MessageEvent]
+ channel 2 true true [object MessageEvent]
+ worker [ 4, '[object MessageEvent]' ]
+end

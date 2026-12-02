@@ -35,7 +35,7 @@ import { installPromiseState } from './node-bindings.mjs';
 import { setupChildChannel } from './builtins/ipc-channel.mjs';
 import { shadowsGlobal, undoHostArrow } from './builtins/vm.mjs';
 import { createRemotePorts, mailboxSerdes } from './web/remote-ports.mjs';
-import { createMessageEvent, installMessageEvent } from './web/message-event.mjs';
+import { installMessageEvent } from './web/message-event.mjs';
 import { installWebStreamEnds } from './web/stream-ends.mjs';
 
 // The platform's MessageChannel, before the program's own (jsh's) takes the
@@ -512,7 +512,7 @@ export async function runNode(ctx, options = {}) {
   });
   // Node 22's MessageEvent, for the ports' and channels' messages (the
   // platform's costs an undici load on Node: #566).
-  const restoreMessageEvent = installMessageEvent(createMessageEvent({ MessagePort: ports.MessagePort }));
+  const restoreMessageEvent = installMessageEvent(ports.MessageEvent);
   const JshBroadcastChannel = ports.BroadcastChannel;
   const BroadcastChannel =
     bcSlot && bcSlot.value === undefined && !bcSlot.get && (bcSlot.writable || bcSlot.configurable) ? JshBroadcastChannel : undefined;
