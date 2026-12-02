@@ -9,6 +9,7 @@
 import { isOrdinaryObject } from '../builtins/v8-serdes.mjs';
 
 const marked = new WeakSet();
+const { DOMException } = globalThis;
 
 export const isError = (value) => (Error.isError ? Error.isError(value) : Object.prototype.toString.call(value) === '[object Error]');
 

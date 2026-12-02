@@ -138,6 +138,7 @@ const REGEXP_BAD_FLAGS = ~0x1ff | 64;
 
 const { getPrototypeOf, getOwnPropertyDescriptor, defineProperty, hasOwn, keys: objectKeys } = Object;
 const objectToString = Object.prototype.toString;
+const { structuredClone } = globalThis;
 const functionToString = Function.prototype.toString;
 const getter = (proto, name) => getOwnPropertyDescriptor(proto, name).get;
 const arrayBufferByteLength = getter(ArrayBuffer.prototype, 'byteLength');

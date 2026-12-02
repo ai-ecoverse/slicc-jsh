@@ -1,0 +1,43 @@
+undefined undefined undefined
+ detached 0
+ received { message: { s: 1 } }
+ error source port DataCloneError true Transfer list contains source port
+ error function DataCloneError true () => 1 could not be cloned.
+ error uncloneable DataCloneError true Cannot clone object of unsupported type.
+ error closed channel InvalidStateError true BroadcastChannel is closed.
+ v8 ff0f7e0408000000005642000003
+ workerData detached 0
+ error worker unlisted port DataCloneError true Object that needs transfer was found in message but not listed in transferList
+ channel 2
+ port 1 8 function
+ relay via port
+ worker 4 4 undefined DataCloneError Transfer list contains source port 2
+deleted undefined undefined
+ detached 0
+ received { message: { s: 1 } }
+ error source port DataCloneError true Transfer list contains source port
+ error function DataCloneError true () => 1 could not be cloned.
+ error uncloneable DataCloneError true Cannot clone object of unsupported type.
+ error closed channel InvalidStateError true BroadcastChannel is closed.
+ v8 ff0f7e0408000000005642000003
+ workerData detached 0
+ error worker unlisted port DataCloneError true Object that needs transfer was found in message but not listed in transferList
+ channel 2
+ port 1 8 function
+ relay via port
+ worker 4 4 deleted DataCloneError Transfer list contains source port 2
+replaced function function
+ detached 0
+ received { message: { s: 1 } }
+ error source port DataCloneError true Transfer list contains source port
+ error function DataCloneError true () => 1 could not be cloned.
+ error uncloneable DataCloneError true Cannot clone object of unsupported type.
+ error closed channel InvalidStateError true BroadcastChannel is closed.
+ v8 ff0f7e0408000000005642000003
+ workerData detached 0
+ error worker unlisted port DataCloneError true Object that needs transfer was found in message but not listed in transferList
+ channel 2
+ port 1 8 function
+ relay via port
+ worker 4 4 replaced DataCloneError Transfer list contains source port 2
+end
