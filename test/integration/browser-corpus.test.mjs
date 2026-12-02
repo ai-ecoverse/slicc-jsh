@@ -10,13 +10,13 @@
  * node_modules/.cache, or from SKILLS_DIR (a checkout).
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { launch } from '../browser/chrome.mjs';
+import { fetchCommit } from '../browser/fetch.mjs';
 import { hostJshWith } from '../browser/host.mjs';
 import { booted, installJshAndBrowser, packJsh, SLICCY_BROWSER } from '../browser/kernel.mjs';
 
@@ -88,14 +88,11 @@ export const CALLS = {
 
 const cache = fileURLToPath(new URL(`../../node_modules/.cache/slicc-jsh-skills/${SKILLS_REF}/`, import.meta.url));
 
-function skills() {
+async function skills() {
   if (process.env.SKILLS_DIR) return process.env.SKILLS_DIR;
   if (!existsSync(join(cache, 'skills'))) {
     mkdirSync(cache, { recursive: true });
-    const git = (...args) => execFileSync('git', args, { cwd: cache, stdio: 'pipe' });
-    git('init', '-q');
-    git('fetch', '-q', '--depth', '1', 'https://github.com/ai-ecoverse/skills.git', SKILLS_REF);
-    git('checkout', '-q', 'FETCH_HEAD');
+    await fetchCommit(cache, 'https://github.com/ai-ecoverse/skills.git', SKILLS_REF);
   }
   return cache;
 }
@@ -123,7 +120,7 @@ let tgz;
 let base;
 
 before(async () => {
-  base = join(skills(), 'skills');
+  base = join(await skills(), 'skills');
   tgz = packJsh(pack);
   chrome = await launch({ pack: `${pack}/` });
   host = hostJshWith(SLICCY_BROWSER);
