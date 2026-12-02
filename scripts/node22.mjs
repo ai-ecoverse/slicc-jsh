@@ -1,8 +1,9 @@
 /**
  * The host Node 22.22.0 the baselines run on (goldens, jsh parity, cert,
  * compare). $NODE22 names it when it is installed already (CI: setup-node);
- * otherwise `npx -y --allow-scripts=node node@22.22.0` fetches it once, and its
- * binary is run directly from then on. Resolving it is bounded, so a stalled fetch fails
+ * otherwise `npx -y --allow-scripts=node node@22.22.0` fetches it once (without
+ * the flag when that fails, as on npm 11.19), and its binary is run directly
+ * from then on. Resolving it is bounded, so a stalled fetch fails
  * the run with a message instead of hanging it.
  */
 import { spawnSync } from 'node:child_process';
@@ -13,33 +14,44 @@ const RESOLVE_TIMEOUT_MS = 180_000;
 
 let bin;
 
-function checkVersion(path, label) {
+function versionError(path) {
   const v = spawnSync(path, ['--version'], { encoding: 'utf8', timeout: 30_000 });
-  if (v.status !== 0 || v.stdout.trim() !== `v${NODE22_VERSION}`) {
-    throw new Error(`${label} (${path}) is not Node ${NODE22_VERSION}: ${v.error?.message ?? v.stdout.trim()}`);
-  }
-  return path;
+  if (v.status === 0 && v.stdout.trim() === `v${NODE22_VERSION}`) return null;
+  return `${path} is not Node ${NODE22_VERSION}: ${v.error?.message ?? v.stdout.trim()}`;
 }
 
 export function node22Bin() {
   if (bin) return bin;
   const fromEnv = process.env.NODE22;
   if (fromEnv) {
-    bin = checkVersion(fromEnv, '$NODE22');
+    const e = versionError(fromEnv);
+    if (e) throw new Error(`$NODE22: ${e}`);
+    bin = fromEnv;
     return bin;
   }
-  const r = spawnSync('npx', ['-y', '--allow-scripts=node', `node@${NODE22_VERSION}`, '-p', 'process.execPath'], {
-    encoding: 'utf8',
-    env: { ...process.env, npm_config_yes: 'true' },
-    timeout: RESOLVE_TIMEOUT_MS,
-    // A stalled fetch can leave a grandchild holding the pipe: don't wait for it.
-    killSignal: 'SIGKILL',
-  });
-  if (r.error || r.status !== 0) {
-    throw new Error(`cannot get node@${NODE22_VERSION} with npx: ${r.error?.message ?? r.stderr}`);
+  const failures = [];
+  for (const flags of [['--allow-scripts=node'], []]) {
+    const r = spawnSync('npx', ['-y', ...flags, `node@${NODE22_VERSION}`, '-p', 'process.execPath'], {
+      encoding: 'utf8',
+      env: { ...process.env, npm_config_yes: 'true' },
+      timeout: RESOLVE_TIMEOUT_MS,
+      // A stalled fetch can leave a grandchild holding the pipe: don't wait for it.
+      killSignal: 'SIGKILL',
+    });
+    const label = `npx ${[...flags, `node@${NODE22_VERSION}`].join(' ')}`;
+    if (r.error || r.status !== 0) {
+      failures.push(`${label}: ${r.error?.message ?? r.stderr}`);
+      if (r.error) break;
+      continue;
+    }
+    const e = versionError(r.stdout.trim());
+    if (!e) {
+      bin = r.stdout.trim();
+      return bin;
+    }
+    failures.push(`${label}: ${e}`);
   }
-  bin = checkVersion(r.stdout.trim(), `npx node@${NODE22_VERSION}`);
-  return bin;
+  throw new Error(`cannot get node@${NODE22_VERSION} with npx:\n${failures.join('\n')}`);
 }
 
 /**
