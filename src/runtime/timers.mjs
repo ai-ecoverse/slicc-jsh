@@ -393,7 +393,7 @@ export function createTimers(
     },
     clearImmediate: (handle) => clear(handle, nativeClearTimeout),
     /** @internal An immediate that is never held (the message ports' own steps). */
-    setImmediateUnheld: (fn) => makeImmediate(fn, [], false),
+    setImmediateUnheld: (fn) => (stopped ? null : makeImmediate(fn, [], false)),
     setImmediatePoll: (fn) => makeImmediate(fn, [], true, false),
     /** @internal The entry has run: a timeout set from here on is set in the loop. */
     startLoop() {

@@ -1,0 +1,1 @@
+{ "description": "a worker's message that comes after the program's 'exit' is not delivered, as in Node 22: the unref'd worker posts it while the 'exit' listener waits, and the program ends with 0 (ai-ecoverse/slicc-jsh#1420)", "argv": ["script.js"], "shim": true }
