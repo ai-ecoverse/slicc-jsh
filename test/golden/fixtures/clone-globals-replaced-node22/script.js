@@ -13,12 +13,17 @@ const round = (name, change) =>
   new Promise((resolve) => {
     change();
     console.log(name, typeof globalThis.structuredClone, typeof globalThis.DOMException);
-    let left = 4;
-    const done = () => --left === 0 && resolve();
+    let left = 3;
+    const heard = [];
+    const done = () => {
+      if (--left > 0) return;
+      console.log(heard.sort().join('\n'));
+      resolve();
+    };
     const { port1, port2 } = new MessageChannel();
     const extra = new MessageChannel();
     port1.onmessage = (e) => {
-      console.log(' port', e.data.a, e.data.buffer.byteLength, typeof e.data.port.postMessage);
+      heard.push(` port ${e.data.a} ${e.data.buffer.byteLength} ${typeof e.data.port.postMessage}`);
       e.data.port.close();
       extra.port2.close();
       port1.close();
@@ -39,7 +44,7 @@ const round = (name, change) =>
     const a = new BroadcastChannel(name);
     const b = new BroadcastChannel(name);
     b.onmessage = (e) => {
-      console.log(' channel', e.data);
+      heard.push(` channel ${e.data.b}`);
       a.close();
       b.close();
       done();
@@ -72,15 +77,16 @@ parentPort.on('message', (m) => port2.postMessage({ n: m.n + 1, port: m.port }, 
     );
     console.log(' workerData detached', data.byteLength);
     const relay = new MessageChannel();
-    relay.port1.onmessage = (e) => {
-      console.log(' relay', e.data);
-      relay.port1.close();
-      done();
+    let replies = 2;
+    const hear = (line) => {
+      heard.push(line);
+      if (--replies === 0) worker.terminate().then(done);
     };
-    worker.once('message', (m) => {
-      console.log(' worker', m.got, m.workerData, m.env, m.error, m.back.byteLength);
-      worker.terminate().then(done);
-    });
+    relay.port1.onmessage = (e) => {
+      hear(` relay ${e.data}`);
+      relay.port1.close();
+    };
+    worker.once('message', (m) => hear(` worker ${m.got} ${m.workerData} ${m.env.e} ${m.error} ${m.back.byteLength}`));
     fail('worker unlisted port', () => worker.postMessage({ n: 0, port: relay.port2 }));
     worker.postMessage({ n: 3, port: relay.port2 }, [relay.port2]);
   });

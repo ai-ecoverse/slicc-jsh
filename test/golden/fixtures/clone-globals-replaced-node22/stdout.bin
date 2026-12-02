@@ -8,10 +8,10 @@ undefined undefined undefined
  v8 ff0f7e0408000000005642000003
  workerData detached 0
  error worker unlisted port DataCloneError true Object that needs transfer was found in message but not listed in transferList
+ channel 2
  port 1 8 function
- channel { b: 2 }
- worker 4 4 { e: 'undefined' } DataCloneError Transfer list contains source port 2
  relay via port
+ worker 4 4 undefined DataCloneError Transfer list contains source port 2
 deleted undefined undefined
  detached 0
  received { message: { s: 1 } }
@@ -22,10 +22,10 @@ deleted undefined undefined
  v8 ff0f7e0408000000005642000003
  workerData detached 0
  error worker unlisted port DataCloneError true Object that needs transfer was found in message but not listed in transferList
+ channel 2
  port 1 8 function
- channel { b: 2 }
- worker 4 4 { e: 'deleted' } DataCloneError Transfer list contains source port 2
  relay via port
+ worker 4 4 deleted DataCloneError Transfer list contains source port 2
 replaced function function
  detached 0
  received { message: { s: 1 } }
@@ -36,8 +36,8 @@ replaced function function
  v8 ff0f7e0408000000005642000003
  workerData detached 0
  error worker unlisted port DataCloneError true Object that needs transfer was found in message but not listed in transferList
+ channel 2
  port 1 8 function
- channel { b: 2 }
- worker 4 4 { e: 'replaced' } DataCloneError Transfer list contains source port 2
  relay via port
+ worker 4 4 replaced DataCloneError Transfer list contains source port 2
 end
