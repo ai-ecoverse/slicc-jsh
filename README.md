@@ -225,3 +225,7 @@ lockf -k /tmp/slicc-heavy.lock scripts/mem-guard.sh node --test test/integration
 - other types (`docs:`, `chore:`, `ci:`, `test:`, …) release nothing.
 
 `version` in `package.json` stays `0.0.0`; semantic-release sets it. `prepack` builds and then runs `scripts/strip-own-scripts.mjs`, which removes `prepare` and `prepack` from `package.json` in CI (or with `SLICC_JSH_STRIP_SCRIPTS=1`) before npm packs, so the published package has neither. A local `npm pack` keeps them. npm trusts `ci.yml` (`fledgling` in `package.json`): `npm run trust` sets that up, `npm run trust:dry` shows what it would do.
+
+### biome-jsh
+
+[`biome-jsh/`](biome-jsh/) is `@ai-ecoverse/biome-jsh`, the jsh-aware Biome runner that lints and formats `.jsh` and `.bsh` files (its own README is the contract). It moved here from SLICC 6 (ai-ecoverse/slicc), which published it up to 6.260.23, and it keeps that name and version line. It has its own `version` and isn't part of `@ai-ecoverse/slicc-jsh`: after the pipeline passes on a push to `main`, the `biome-jsh` job in `ci.yml` runs `scripts/biome-jsh-publish.mjs`, which publishes `biome-jsh/` with provenance when its `version` isn't on npm yet and does nothing otherwise. So a change ships by bumping that version in the same pull request; Renovate bumps the patch version with each dependency update there. npm trusts `ci.yml` for it too. `test/integration/biome-jsh.test.mjs` runs the CLI against the `@biomejs/biome` devDependency, which stays at the version `biome-jsh/package.json` depends on.
