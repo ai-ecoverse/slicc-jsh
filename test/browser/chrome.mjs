@@ -11,8 +11,9 @@
  * a throwaway either way: a fresh `slicc-harness-*` profile in $TMPDIR, never
  * the user's.
  */
-import { readFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { readFileSync, watch } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { findBrowser } from '@ai-ecoverse/slicc-cdp';
 import { launch as start } from '@ai-ecoverse/slicc-shared-web/harness';
 
@@ -29,13 +30,30 @@ export async function executable() {
   throw new Error(`no Chrome for Testing ${version}: run \`npm run browser\` (or set CHROME_PATH)`);
 }
 
-export const freePort = () =>
-  new Promise((resolve) => {
-    const server = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
+export const ACTIVE_PORT = 'DevToolsActivePort';
+export const ACTIVE_PORT_WAIT = 30000;
+
+export async function activePort(profile, ms = ACTIVE_PORT_WAIT) {
+  const file = join(profile, ACTIVE_PORT);
+  const watcher = watch(profile);
+  let timer;
+  try {
+    const written = new Promise((resolve, reject) => {
+      watcher.on('change', (_, name) => name === ACTIVE_PORT && resolve());
+      watcher.on('error', reject);
+      timer = setTimeout(reject, ms, new Error(`Chrome wrote no ${file} in ${ms} ms`));
     });
-  });
+    written.catch(() => null);
+    const text = await readFile(file, 'utf8').catch((error) =>
+      error.code === 'ENOENT' ? written.then(() => readFile(file, 'utf8')) : Promise.reject(error)
+    );
+    const [port, path] = text.split('\n');
+    return { port: Number(port), browser: `ws://127.0.0.1:${port}${path}` };
+  } finally {
+    clearTimeout(timer);
+    watcher.close();
+  }
+}
 
 /**
  * Launch the harness Chromium with a DevTools port (the browser the kernel's
@@ -43,7 +61,6 @@ export const freePort = () =>
  * browser-level `webSocketDebuggerUrl`.
  */
 export async function launch({ pack, args = [], ...overrides } = {}) {
-  const port = await freePort();
   const chrome = await start({
     roots: [
       ['/kernel/', 'node_modules/@ai-ecoverse/slicc-kernel/dist/'],
@@ -57,9 +74,14 @@ export async function launch({ pack, args = [], ...overrides } = {}) {
     stallAfter: 120000,
     coverage: [],
     executable: await executable(),
-    args: [`--remote-debugging-port=${port}`, ...args],
+    args,
     ...overrides,
   });
-  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
-  return Object.assign(chrome, { browser: version.webSocketDebuggerUrl, debugPort: port });
+  try {
+    const { port, browser } = await activePort(chrome.profile);
+    return Object.assign(chrome, { browser, debugPort: port });
+  } catch (error) {
+    await chrome.close();
+    throw error;
+  }
 }
