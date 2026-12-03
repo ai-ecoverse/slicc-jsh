@@ -71,7 +71,7 @@
     "chrome": "156.0.8078.4"
   },
   "devDependencies": {
-    "@ai-ecoverse/slicc-cdp": "2.9.1",
+    "@ai-ecoverse/slicc-cdp": "2.10.1",
     "@ai-ecoverse/slicc-jerk": "1.10.6",
     "@ai-ecoverse/slicc-kernel": "1.199.2",
     "@ai-ecoverse/slicc-shared-web": "3.4.0",
