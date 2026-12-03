@@ -30,6 +30,7 @@ jobs:
       shards: 4
       timeout-minutes: 30
       review-timeout-minutes: 90
+      after-release: node scripts/biome-jsh-publish.mjs
       review-prompt: |
         SLICC-JSH
 

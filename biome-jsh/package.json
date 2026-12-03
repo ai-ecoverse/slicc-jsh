@@ -1,0 +1,36 @@
+{
+  "name": "@ai-ecoverse/biome-jsh",
+  "version": "6.260.23",
+  "description": "A jsh-aware Biome runner: lint/format .jsh/.bsh shell scripts (AsyncFunction bodies) without false return/await parse errors.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "biome-jsh": "biome-jsh.mjs"
+  },
+  "main": "./lib.mjs",
+  "files": [
+    "biome-jsh.mjs",
+    "lib.mjs",
+    "jsh-biome-source.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@biomejs/biome": "2.6.8"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ai-ecoverse/slicc-jsh.git",
+    "directory": "biome-jsh"
+  },
+  "homepage": "https://github.com/ai-ecoverse/slicc-jsh/tree/main/biome-jsh#readme",
+  "bugs": {
+    "url": "https://github.com/ai-ecoverse/slicc-jsh/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}
