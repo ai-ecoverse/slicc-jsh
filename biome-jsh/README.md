@@ -81,7 +81,7 @@ each slicc-jsh release, its `after-release` step publishes this directory when
 the `version` in its `package.json` isn't on npm yet, so a change ships by
 bumping that version, and an unchanged package is never republished. Versions up to 6.260.23 came from
 SLICC 6's release in ai-ecoverse/slicc and carry SLICC release numbers;
-this line continues from there. Downstream repos consume it as a dev dependency:
+this line continues from there, with 6.260.24 the first version from slicc-jsh. Downstream repos consume it as a dev dependency:
 
 ```sh
 npm i -D @ai-ecoverse/biome-jsh
