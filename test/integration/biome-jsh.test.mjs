@@ -281,7 +281,7 @@ describe('biome-jsh, the jsh-aware Biome runner published as @ai-ecoverse/biome-
     assert.equal(pkg.repository.url, 'git+https://github.com/ai-ecoverse/slicc-jsh.git');
     assert.equal(pkg.repository.directory, 'biome-jsh');
     const [major, minor, patch] = pkg.version.split('.').map(Number);
-    assert.ok(major > 6 || (major === 6 && (minor > 260 || (minor === 260 && patch >= 23))));
+    assert.ok(major > 6 || (major === 6 && (minor > 260 || (minor === 260 && patch > 23))));
     const root_ = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     assert.equal(pkg.dependencies['@biomejs/biome'], root_.devDependencies['@biomejs/biome']);
     assert.ok(existsSync(join(root, 'biome-jsh', 'README.md')));
