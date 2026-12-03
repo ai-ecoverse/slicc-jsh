@@ -77,10 +77,9 @@ Any already-installed Biome is reused, so no fresh install is required.
 
 Published to npm as **`@ai-ecoverse/biome-jsh`** (public, with provenance)
 from [slicc-jsh](https://github.com/ai-ecoverse/slicc-jsh)'s `ci.yml`: after
-CI passes on `main`, the `biome-jsh` job publishes this directory when the
-`version` in its `package.json` isn't on npm yet, so a change ships by bumping
-that version, and an unchanged package is never republished. Renovate bumps the
-patch version with every dependency update. Versions up to 6.260.23 came from
+each slicc-jsh release, its `after-release` step publishes this directory when
+the `version` in its `package.json` isn't on npm yet, so a change ships by
+bumping that version, and an unchanged package is never republished. Versions up to 6.260.23 came from
 SLICC 6's release in ai-ecoverse/slicc and carry SLICC release numbers;
 this line continues from there. Downstream repos consume it as a dev dependency:
 

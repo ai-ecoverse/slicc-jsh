@@ -10,4 +10,4 @@ Unit tests do not replace the committed tests. A change in behaviour still needs
 
 ## biome-jsh
 
-`biome-jsh/` is `@ai-ecoverse/biome-jsh`, published by `ci.yml` when its `version` is not on npm yet: bump that version to ship a change. `test/integration/biome-jsh.test.mjs` covers it.
+`biome-jsh/` is `@ai-ecoverse/biome-jsh`, published after each release by `ci.yml`'s `after-release` when its `version` is not on npm yet: bump that version to ship a change. `test/integration/biome-jsh.test.mjs` covers it.

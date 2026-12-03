@@ -22,14 +22,5 @@
       "datasourceTemplate": "npm",
       "versioningTemplate": "npm"
     }
-  ],
-  "packageRules": [
-    {
-      "description": "biome-jsh/ is @ai-ecoverse/biome-jsh, which ci.yml publishes when its version isn't on npm yet, so a dependency update there bumps its patch version and ships.",
-      "matchFileNames": [
-        "biome-jsh/package.json"
-      ],
-      "bumpVersion": "patch"
-    }
   ]
 }

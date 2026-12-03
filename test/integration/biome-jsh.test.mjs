@@ -285,6 +285,8 @@ describe('biome-jsh, the jsh-aware Biome runner published as @ai-ecoverse/biome-
     const root_ = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     assert.equal(pkg.dependencies['@biomejs/biome'], root_.devDependencies['@biomejs/biome']);
     assert.ok(existsSync(join(root, 'biome-jsh', 'README.md')));
+    const ci = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+    assert.match(ci, /\n {6}after-release: node scripts\/biome-jsh-publish\.mjs\n/);
   });
 
   it('publishes only a version npm does not have yet, with provenance', () => {

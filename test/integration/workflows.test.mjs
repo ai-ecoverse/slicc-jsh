@@ -39,10 +39,11 @@ test('CI runs on pull requests, merge groups and pushes to main, and cancels a s
   assert.doesNotMatch(ci, /workflow_dispatch|schedule:|workflow_run/);
 });
 
-test('the pipeline picks its runners, reviews no Renovate pull request, and nothing runs after a release', () => {
-  for (const name of ['runs-on', 'after-release', 'review-renovate', 'release-environment', 'release-secrets', 'deploy', 'chrome']) {
+test('the pipeline picks its runners, reviews no Renovate pull request, and after a release only publishes biome-jsh', () => {
+  for (const name of ['runs-on', 'review-renovate', 'release-environment', 'release-secrets', 'deploy', 'chrome']) {
     assert.equal(input(name), undefined, name);
   }
+  assert.equal(input('after-release'), 'node scripts/biome-jsh-publish.mjs');
   assert.doesNotMatch(ci, /vars\.|CERT_|cert-review/);
   assert.equal(input('shards'), '4');
   assert.equal(input('timeout-minutes'), '30');
