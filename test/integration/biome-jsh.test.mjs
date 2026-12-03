@@ -263,8 +263,9 @@ describe('biome-jsh, the jsh-aware Biome runner published as @ai-ecoverse/biome-
       assert.match(res.stdout, /^biome-jsh - a jsh-aware Biome runner/);
       assert.equal(res.status, 0);
     }
-    assert.match(cli(['--version']).stdout, /2\.6\.8/);
-    assert.match(cli(['-v']).stdout, /2\.6\.8/);
+    const biome = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies['@biomejs/biome'];
+    assert.equal(cli(['--version']).stdout.trim(), `Version: ${biome}`);
+    assert.equal(cli(['-v']).stdout.trim(), `Version: ${biome}`);
     const unknown = cli(['check', '--nope']);
     assert.equal(unknown.stderr, 'biome-jsh: unknown option: --nope\n');
     assert.equal(unknown.status, 2);
