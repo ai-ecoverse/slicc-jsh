@@ -290,34 +290,112 @@ describe('biome-jsh, the jsh-aware Biome runner published as @ai-ecoverse/biome-
     assert.match(ci, /\n {6}after-release: node scripts\/biome-jsh-publish\.mjs\n/);
   });
 
-  it('publishes only a version npm does not have yet, with provenance', () => {
+  it('publishes what biome-jsh/ ships when npm lacks it, as the next patch when its version is taken', () => {
+    const pkg = JSON.parse(readFileSync(join(root, 'biome-jsh', 'package.json'), 'utf8'));
+    const registry = join(dir, 'registry');
+    const state = join(dir, 'state.json');
     const log = join(dir, 'npm.log');
     const fake = join(dir, 'npm');
-    const npm = (viewed) => {
-      writeFileSync(
-        fake,
-        `#!/bin/sh\necho "$@" >> "${log}"\nif [ "$1" = view ]; then ${viewed}; fi\n`
-      );
-      chmodSync(fake, 0o755);
+    writeFileSync(
+      join(dir, 'npm.mjs'),
+      `import { spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const state = JSON.parse(readFileSync(${JSON.stringify(state)}, 'utf8'));
+const [cmd, target, , dest] = process.argv.slice(2);
+const entry = { args: process.argv.slice(2) };
+if (cmd === 'publish') entry.manifest = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + '\\n');
+if (cmd === 'view') {
+  if (!state.latest) process.exit(1);
+  process.stdout.write(state.latest + '\\n');
+}
+if (cmd === 'pack') {
+  if (state.pack === 'fail') {
+    process.stderr.write('npm error network\\n');
+    process.exit(1);
+  }
+  if (state.pack === 'garbage') {
+    writeFileSync(join(dest, 'x.tgz'), 'garbage');
+    process.exit(0);
+  }
+  const from = target.startsWith('/') ? target : ${JSON.stringify(registry)};
+  const tree = join(mkdtempSync(join(dest, 'tree-')), 'package');
+  const { files } = JSON.parse(readFileSync(join(from, 'package.json'), 'utf8'));
+  for (const file of [...files, 'package.json']) cpSync(join(from, file), join(tree, file));
+  spawnSync('tar', ['-czf', join(dest, 'x.tgz'), '-C', join(tree, '..'), 'package']);
+}
+if (cmd === 'publish' && state.publishFails) process.exit(1);
+`
+    );
+    writeFileSync(fake, `#!/bin/sh\nexec "${process.execPath}" "${join(dir, 'npm.mjs')}" "$@"\n`);
+    chmodSync(fake, 0o755);
+    const npm = (settings, edit = (files) => files, args = []) => {
+      rmSync(registry, { recursive: true, force: true });
+      mkdirSync(registry);
+      const files = { 'package.json': { ...pkg, version: settings.latest ?? pkg.version } };
+      for (const name of pkg.files) files[name] = readFileSync(join(root, 'biome-jsh', name), 'utf8');
+      for (const [name, content] of Object.entries(edit(files))) {
+        writeFileSync(join(registry, name), typeof content === 'string' ? content : JSON.stringify(content, null, 2));
+      }
+      writeFileSync(state, JSON.stringify(settings));
       rmSync(log, { force: true });
-      const env = { ...process.env, BIOME_JSH_NPM: fake };
+      const env = { ...process.env, BIOME_JSH_NPM: fake, TMPDIR: dir };
       delete env.NODE_TEST_CONTEXT;
-      const res = spawnSync(process.execPath, [PUBLISH], { encoding: 'utf8', env });
-      return { ...res, calls: readFileSync(log, 'utf8').trim().split('\n') };
+      const res = spawnSync(process.execPath, [PUBLISH, ...args], { encoding: 'utf8', env });
+      const calls = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      const published = calls.filter((call) => call.args[0] === 'publish');
+      return { ...res, calls: calls.map((call) => call.args[0]), published };
     };
-    const { version } = JSON.parse(readFileSync(join(root, 'biome-jsh', 'package.json'), 'utf8'));
-    const published = npm(`echo ${version}`);
-    assert.equal(published.stdout, `@ai-ecoverse/biome-jsh@${version} is already published\n`);
-    assert.deepEqual(published.calls, [`view @ai-ecoverse/biome-jsh@${version} version`]);
-    assert.equal(published.status, 0);
-    const fresh = npm('exit 1');
-    assert.equal(fresh.calls[1], `publish ${join(root, 'biome-jsh')}/ --access public --provenance`);
-    assert.equal(fresh.status, 0);
-    writeFileSync(fake, '#!/bin/sh\nexit 1\n');
-    const env = { ...process.env, BIOME_JSH_NPM: fake };
-    delete env.NODE_TEST_CONTEXT;
-    const failed = spawnSync(process.execPath, [PUBLISH, '--dry-run'], { encoding: 'utf8', env });
-    assert.match(failed.stderr, /biome-jsh-publish: npm publish @ai-ecoverse\/biome-jsh@.* failed/);
+    const [major, minor, patch] = pkg.version.split('.').map(Number);
+    const repo = `${join(root, 'biome-jsh')}/`;
+
+    const renovate = npm({ latest: pkg.version }, (files) => ({
+      ...files,
+      'package.json': { ...files['package.json'], dependencies: { '@biomejs/biome': '2.6.7' } },
+    }));
+    assert.equal(renovate.status, 0);
+    assert.equal(renovate.published.length, 1);
+    const [, target, ...flags] = renovate.published[0].args;
+    assert.notEqual(target, repo);
+    assert.deepEqual(flags, ['--access', 'public', '--provenance']);
+    assert.deepEqual(renovate.published[0].manifest, { ...pkg, version: `${major}.${minor}.${patch + 1}` });
+
+    const same = npm({ latest: pkg.version });
+    assert.equal(same.stdout, `@ai-ecoverse/biome-jsh@${pkg.version} already ships biome-jsh/\n`);
+    assert.deepEqual(same.calls, ['view', 'pack', 'pack']);
+    assert.equal(same.status, 0);
+    const later = `${major}.${minor}.${patch + 6}`;
+    assert.equal(npm({ latest: later }).published.length, 0);
+    const code = npm({ latest: later }, (files) => ({ ...files, 'lib.mjs': `${files['lib.mjs']}\n` }));
+    assert.equal(code.published[0].manifest.version, `${major}.${minor}.${patch + 7}`);
+    const readme = npm({ latest: later }, (files) => ({ ...files, 'README.md': 'old\n' }));
+    assert.equal(readme.published[0].manifest.version, `${major}.${minor}.${patch + 7}`);
+
+    const raised = npm({ latest: `${major}.${minor - 1}.${patch + 9}` });
+    assert.deepEqual(raised.calls, ['view', 'publish']);
+    assert.deepEqual(raised.published[0].args, ['publish', repo, '--access', 'public', '--provenance']);
+    assert.deepEqual(raised.published[0].manifest, pkg);
+
+    const offline = npm({});
+    assert.equal(offline.stderr, 'biome-jsh-publish: npm view @ai-ecoverse/biome-jsh failed\n');
+    assert.deepEqual(offline.calls, ['view']);
+    assert.equal(offline.status, 1);
+    const unpackable = npm({ latest: pkg.version, pack: 'fail' });
+    assert.match(unpackable.stderr, /^biome-jsh-publish: npm pack \/.* failed\nnpm error network\n/);
+    assert.equal(unpackable.status, 1);
+    const garbage = npm({ latest: pkg.version, pack: 'garbage' });
+    assert.match(garbage.stderr, /biome-jsh-publish: can't unpack \/.*\n$/);
+    assert.equal(garbage.status, 1);
+    const emptied = (files) => ({ ...files, 'lib.mjs': '' });
+    const failed = npm({ latest: pkg.version, publishFails: true }, emptied, ['--dry-run']);
+    assert.deepEqual(failed.published[0].args.slice(2), ['--access', 'public', '--dry-run']);
+    const next = `${major}.${minor}.${patch + 1}`;
+    assert.equal(failed.stderr, `biome-jsh-publish: npm publish @ai-ecoverse/biome-jsh@${next} failed\n`);
     assert.equal(failed.status, 1);
+    assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith('biome-jsh-publish-')), []);
   });
 });
