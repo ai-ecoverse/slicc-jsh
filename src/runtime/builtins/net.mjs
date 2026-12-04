@@ -172,6 +172,7 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
     #lastWrite = Promise.resolve();
     // Handed to a TLS socket (kDetach): no more reads, writes or events here.
     #detached = false;
+    #wrapped = false;
     // A TLS socket's handshake to run at its first write (new TLSSocket(socket)).
     #startOnWrite = null;
     // The TLS socket that took the connection: it goes when this one does.
@@ -297,7 +298,8 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
       this.#writer = conn.writable.getWriter();
       this.#reader = conn.readable.getReader();
       this.#handle = { kind: 'socket', fd: conn.fd };
-      if (paused) {
+      if (this.#wrapped) handles.add(this.#handle);
+      else if (paused) {
         this.#lazyRead = true;
         this.readableFlowing = false;
       } else {
@@ -359,6 +361,7 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
       this.#connecting = true;
       this.#tls = true;
       this.#tlsParent = parent;
+      parent.#wrapped = true;
       this.#resource = resourceHere();
       const run = async () => {
         if (this.destroyed) return;
@@ -855,9 +858,16 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
       return nodeError(Error, 'ERR_SOCKET_CLOSED', 'Socket is closed');
     }
 
+    #unwrap() {
+      if (!this.#wrapped) return;
+      this.#wrapped = false;
+      if (this.#reader && !this.#detached) void this.#pumpRead();
+    }
+
     #endParent(callback) {
       const parent = this.#tlsParent;
       this.#startOnWrite = null;
+      parent.#unwrap();
       parent.once('end', () => {
         this.push(null);
         this.read(0);
