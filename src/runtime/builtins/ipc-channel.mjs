@@ -623,18 +623,31 @@ export function setupChannel({ target, channel, serializationMode, serialization
       obj = handleConversion[message.type];
       handle = Reflect.apply(obj.send, target, [message, handle, options]);
       if (!handle) message = message.msg;
+      const stopped = handle && stopping.get(handle);
+      if (stopped) {
+        this._handleQueue = [];
+        stopped.then(() => write(message, handle, options, callback, obj, true));
+        return channel.writeQueueSize < 65536 * 2;
+      }
     } else if (this._handleQueue && !(message && (message.cmd === 'NODE_HANDLE_ACK' || message.cmd === 'NODE_HANDLE_NACK'))) {
       this._handleQueue.push({ callback, handle: null, options, message });
       return this._handleQueue.length === 1;
     }
 
+    write(message, handle, options, callback, obj, false);
+
+    // If the other end is more than two reads behind, stop sending.
+    return channel.writeQueueSize < 65536 * 2;
+  };
+
+  function write(message, handle, options, callback, obj, stopped) {
     const req = {};
     const err = writeChannelMessage(channel, req, message, handle);
     const wasAsyncWrite = streamBaseState[kLastWriteWasAsync];
 
     if (err === 0) {
       if (handle) {
-        this._handleQueue ||= [];
+        target._handleQueue ||= [];
         obj?.postSend?.(message, handle, options, callback, target);
       }
       if (wasAsyncWrite) {
@@ -646,21 +659,23 @@ export function setupChannel({ target, channel, serializationMode, serialization
       } else if (typeof callback === 'function') {
         process.nextTick(callback, null);
       }
-    } else {
-      obj?.postSend?.(message, handle, options, callback);
-      if (!options?.swallowErrors) {
-        const code = UV_WRITE_CODES[err] ?? 'EIO';
-        const ex = nodeError(Error, code, `write ${code}`);
-        ex.errno = err;
-        ex.syscall = 'write';
-        if (typeof callback === 'function') process.nextTick(callback, ex);
-        else process.nextTick(() => this.emit('error', ex));
-      }
+      return;
     }
-
-    // If the other end is more than two reads behind, stop sending.
-    return channel.writeQueueSize < 65536 * 2;
-  };
+    obj?.postSend?.(message, handle, options, callback);
+    if (!options?.swallowErrors) {
+      const code = UV_WRITE_CODES[err] ?? 'EIO';
+      const ex = nodeError(Error, code, `write ${code}`);
+      ex.errno = err;
+      ex.syscall = 'write';
+      if (typeof callback === 'function') process.nextTick(callback, ex);
+      else process.nextTick(() => target.emit('error', ex));
+    }
+    if (!stopped) return;
+    const queue = target._handleQueue;
+    target._handleQueue = null;
+    for (const args of queue) target._send(args.message, args.handle, args.options, args.callback);
+    if (!target.connected && target.channel && !target._handleQueue) target._disconnect();
+  }
 
   // connected is false as soon as disconnect() is asked for; the channel
   // goes (channel null) once what was queued has been written.
@@ -734,6 +749,8 @@ function getSocketList(type, worker, key) {
   return socketList;
 }
 
+const stopping = new WeakMap();
+
 function conversions(getNet) {
   return {
     'net.Native': {
@@ -763,7 +780,9 @@ function conversions(getNet) {
           const socketList = getSocketList('send', this, message.key);
           if (firstTime) sent.server._setupWorker(socketList);
         }
-        return sent.tls ? new TLSWrap(sent.handle) : sent.handle;
+        const handle = sent.tls ? new TLSWrap(sent.handle) : sent.handle;
+        if (sent.stopped) stopping.set(handle, sent.stopped);
+        return handle;
       },
       postSend(message, handle, options, callback, target) {
         if (handle && !options.keepOpen) {
