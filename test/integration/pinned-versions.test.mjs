@@ -17,16 +17,16 @@ const hardcoded = (text, pinned) =>
 describe('pinned dependency versions', () => {
   it('a test file that names a pinned package and spells out its version is caught', () => {
     const sample = [
-      ['axios', '1.21.1'],
-      ['ws', '8.23.0'],
-      ['got', '16.2.0'],
+      ['pkg-a', '7.6.5'],
+      ['pkg-b', '4.3.2'],
+      ['pkg-c', '10.9.8'],
     ];
-    assert.deepEqual(hardcoded("assert.equal(version('axios'), '1.21.1');", sample), ['axios@1.21.1']);
-    assert.deepEqual(hardcoded("it('the real ws@8.23.0 loads', () => {});", sample), ['ws@8.23.0']);
-    assert.deepEqual(hardcoded('// got 16.2.0 asks for br', sample), ['got@16.2.0']);
-    assert.deepEqual(hardcoded("assertPinned('axios'); assertPinned('ws');", sample), []);
-    assert.deepEqual(hardcoded("axios '1.21.10' '11.21.1' '1.21.1-rc.1'", sample), []);
-    assert.deepEqual(hardcoded("'1.21.1'", sample), []);
+    assert.deepEqual(hardcoded("assert.equal(version('pkg-a'), '7.6.5');", sample), ['pkg-a@7.6.5']);
+    assert.deepEqual(hardcoded("it('the real pkg-b@4.3.2 loads', () => {});", sample), ['pkg-b@4.3.2']);
+    assert.deepEqual(hardcoded('// pkg-c 10.9.8 asks for br', sample), ['pkg-c@10.9.8']);
+    assert.deepEqual(hardcoded("assertPinned('pkg-a'); assertPinned('pkg-b');", sample), []);
+    assert.deepEqual(hardcoded("pkg-a '7.6.50' '17.6.5' '7.6.5-rc.1'", sample), []);
+    assert.deepEqual(hardcoded("'7.6.5'", sample), []);
   });
 
   it("no committed test spells out a pinned dependency's version: it reads it from package.json through assertPinned", () => {
