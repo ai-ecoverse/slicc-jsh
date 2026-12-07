@@ -33,16 +33,35 @@ const server = net.createServer((socket) => {
   socket.on('data', (d) => parent.push('the parent got ' + JSON.stringify(String(d))));
   socket.once('data', () =>
     later(() => {
+      if (when === 'circular') {
+        const message = {};
+        message.self = message;
+        try {
+          child.send(message, socket, (err) => parent.push('send callback ' + err));
+        } catch (err) {
+          parent.push('send threw ' + err.name);
+        }
+        parent.push('a plain send returned ' + child.send('plain'));
+        child.once('message', () => {
+          peer.destroy();
+          server.close();
+          child.disconnect();
+        });
+        return;
+      }
       const message = { text: 'socket' };
       parent.push('send returned ' + child.send(message, socket, (err) => parent.push('send callback ' + err)));
       message.text = 'a message changed after the send';
       if (when === 'exits') process.exit(0);
       parent.push('a plain send returned ' + child.send('plain'));
+      process.nextTick(() => parent.push('a tick after the sends'));
+      Promise.resolve().then(() => {}).then(() => {}).then(() => parent.push('a promise job after the sends'));
     })
   );
 });
+let peer;
 server.listen(0, () => {
-  const c = net.connect(server.address().port, () => c.write('first\\n'));
+  const c = (peer = net.connect(server.address().port, () => c.write('first\\n')));
   c.on('data', (d) => {
     client.push('the client got ' + JSON.stringify(String(d)));
     if (String(d) === 'ready\\n') c.write('second\\n');
@@ -250,6 +269,8 @@ describe('child_process send of a socket that is being read (kernel)', () => {
           'the parent got "first\\n"',
           'send returned true',
           'a plain send returned true',
+          'a tick after the sends',
+          'a promise job after the sends',
           'send callback null',
         ])
       ));
@@ -262,9 +283,17 @@ describe('child_process send of a socket that is being read (kernel)', () => {
         'the parent got "first\\n"',
         'send returned true',
         'a plain send returned true',
+        'a tick after the sends',
+        'a promise job after the sends',
         'the parent got "early\\n"',
         'send callback null',
       ])
+    ));
+
+  it('a message that fails to serialize while a read is pending: later sends still go', () =>
+    check(
+      ['circular'],
+      ['the parent got "first\\n"', 'send threw TypeError', 'a plain send returned true', 'the child got plain', 'child exit 0'].join('\n') + '\n'
     ));
 
   it('a program that exits right after the send: the child still gets the socket', () =>

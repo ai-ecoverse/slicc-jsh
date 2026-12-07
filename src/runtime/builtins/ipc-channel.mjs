@@ -21,6 +21,7 @@ import { nodeError, ERR_INVALID_ARG_TYPE, ERR_MISSING_ARGS, validateObject } fro
 import { EventEmitter } from './events.mjs';
 import { queueMicrotask } from '../async-context.mjs';
 import { trackPromise } from '../async-handles.mjs';
+import { ioPending } from '../callback-scope.mjs';
 import { kIpc } from './net.mjs';
 
 const kPendingMessages = Symbol('kPendingMessages');
@@ -625,13 +626,13 @@ export function setupChannel({ target, channel, serializationMode, serialization
       if (!handle) message = message.msg;
       const stopped = handle && stopping.get(handle);
       if (stopped) {
-        this._handleQueue = [];
         let serialized;
         const capture = {
           writeUtf8String: (req, data) => ((serialized = ['writeUtf8String', data]), 0),
           writeBuffer: (req, data) => ((serialized = ['writeBuffer', data]), 0),
         };
         writeChannelMessage(capture, {}, message, handle);
+        this._handleQueue = [];
         const exitFlush = (process._exitFlush ??= new Set());
         const flush = () => {
           if (!exitFlush.delete(flush)) return;
@@ -669,7 +670,8 @@ export function setupChannel({ target, channel, serializationMode, serialization
         };
         control.refCounted();
       } else if (typeof callback === 'function') {
-        process.nextTick(callback, null);
+        if (handle && !stopped) ioPending(() => callback(null));
+        else process.nextTick(callback, null);
       }
       return;
     }

@@ -3,10 +3,20 @@ import { queueMicrotask, runInResource } from './async-context.mjs';
 let depth = 0;
 let enterIo = null;
 let poll = null;
+let pending = null;
 
 export function onIo(fn, { inCheck, schedule } = {}) {
   enterIo = fn;
   poll = inCheck && schedule ? { inCheck, schedule } : null;
+}
+
+export function onPending(fn) {
+  pending = fn;
+}
+
+export function ioPending(fn) {
+  if (pending === null) queueMicrotask(fn);
+  else pending(fn);
 }
 
 const pollLater = () => poll !== null && poll.inCheck();
