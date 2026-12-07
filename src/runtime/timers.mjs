@@ -46,6 +46,17 @@ export function createTimers(
       closeDepth--;
     }
   };
+  const runPending = ({ fn, frame }) => {
+    endPhase();
+    try {
+      runInFrame(frame, fn, undefined, []);
+      afterCallback?.();
+    } catch (err) {
+      if (onCallbackError) onCallbackError(err);
+      else throw err;
+    }
+  };
+  const pendingIo = [];
   const atIdle = [];
   // The check phase that follows a message ports' turn (Node runs the
   // immediates queued by the end of the poll phase before its next timers
@@ -406,9 +417,19 @@ export function createTimers(
       if (!pendingBefore(cut)) atIdle.push(entry);
       else closing.push(entry);
     },
+    pending(fn) {
+      const handle = { kind: 'pending' };
+      handles.add(handle);
+      pendingIo.push({ fn, frame: currentFrame(), handle });
+      handles.notify();
+    },
     /** @internal The loop has run every tick and promise job it had: the close callbacks due now run. */
     idle() {
       endPhase();
+      for (const entry of pendingIo.splice(0)) {
+        handles.delete(entry.handle);
+        runPending(entry);
+      }
       for (const entry of atIdle.splice(0)) runClose(entry);
     },
     /** @internal Whether one of the program's immediates, or its ticks and promise jobs, is running (Node's check phase). */
