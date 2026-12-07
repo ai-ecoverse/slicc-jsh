@@ -748,13 +748,18 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
       if (this.destroyed || !this.#conn || this.#detached) return undefined;
       const conn = this.#conn;
       const server = this[kServer];
+      let stopped;
       if (!keepOpen) {
+        const reading = this.#reading;
+        const reader = this.#reader;
+        this.#reading = null;
         this.#detached = true;
         this.#handedOff = true;
         this.#lazyRead = false;
         this.setTimeout(0);
         this.#wantRead();
-        this.#reader?.releaseLock();
+        if (reading) stopped = trackPromise(handles, this.#stopForIpc(conn, reader, reading));
+        else reader?.releaseLock();
         this.#writer?.releaseLock();
         this.#reader = undefined;
         this.#writer = undefined;
@@ -764,7 +769,14 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
         this[kServer] = undefined;
         server?.[kServer](false);
       }
-      return { handle: connHandle(conn), server, tls: this.#tls || Boolean(conn.tls) };
+      return { handle: connHandle(conn), server, tls: this.#tls || Boolean(conn.tls), stopped };
+    }
+
+    async #stopForIpc(conn, reader, reading) {
+      await conn.stopReading().catch(() => {});
+      reader.releaseLock();
+      const read = await reading.catch(() => null);
+      if (read && !read.done && !this.destroyed) this.#deliver(read.value);
     }
 
     _write(chunk, encoding, callback) {
