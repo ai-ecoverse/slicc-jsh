@@ -1,5 +1,10 @@
 const net = require('net');
 
+const stall = (ms) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end);
+};
+
 const row = (label, kill) =>
   new Promise((resolve) => {
     const srv = net.createServer((s) => {
@@ -13,9 +18,12 @@ const row = (label, kill) =>
       s.on('close', () => {
         ev.push('close');
         setTimeout(() => {
-          console.log(`${label} | ${ev.join(', ')}`);
-          srv.close(resolve);
+          setImmediate(() => {
+            console.log(`${label} | ${ev.join(', ')}`);
+            srv.close(resolve);
+          });
         }, 10);
+        stall(20);
       });
       s.once('data', () => kill(s, ev, log));
     });
