@@ -24,7 +24,7 @@ import {
   validateUint32,
 } from '../node-errors.mjs';
 import { deprecate } from './util.mjs';
-import { kConnectTls, kDetach, kDropHandshake, kIoError, kIpc, kServesTls, kStartNow, kStartTls, kTlsSession } from './net.mjs';
+import { kConnectTls, kDetach, kDropHandshake, kIoError, kIpc, kStartNow, kStartTls, kTlsSession } from './net.mjs';
 import { certificateObject, isIssuedBy, likelyIssued, parseCertificate } from './x509.mjs';
 import { lockedKeyError } from './tls-key.mjs';
 import { ERRNO } from '../node-bindings.mjs';
@@ -1503,7 +1503,6 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
     const handshakeTimeout = options.handshakeTimeout || 120 * 1000;
     validateNumber(handshakeTimeout, 'options.handshakeTimeout');
     self[kHandshakeTimeout] = handshakeTimeout;
-    self[kServesTls] = true;
     if (options.SNICallback) validateFunction(options.SNICallback, 'options.SNICallback');
     self[kSNICallback] = options.SNICallback;
     if (options.pskCallback) validateFunction(options.pskCallback, 'options.pskCallback');
