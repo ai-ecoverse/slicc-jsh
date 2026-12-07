@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,6 +86,15 @@ export function wrapCommandMain(name, wrapper) {
   const tail = /export\s*\{\s*([\w$]+) as default\s*\};?\s*$/.exec(bundle);
   if (!tail) throw new Error(`dist/${name}.mjs no longer ends with esbuild's \`export { … as default }\``);
   return `${bundle.slice(0, tail.index)}\nconst __main = ${tail[1]};\n${wrapper}`;
+}
+
+export function assertPinned(name) {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const pinned = manifest.devDependencies?.[name] ?? manifest.dependencies?.[name];
+  assert.match(pinned ?? '', /^\d+\.\d+\.\d+$/, `${name} is pinned to an exact version in package.json`);
+  const installed = JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+  assert.equal(installed, pinned, `node_modules/${name} is the ${name} package.json pins`);
+  return installed;
 }
 
 /**

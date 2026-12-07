@@ -1,13 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants } from 'node:zlib';
-import { devPackageTree, withJsh } from './helpers.mjs';
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+import { assertPinned, devPackageTree, withJsh } from './helpers.mjs';
 
 // The page a server in the kernel sends `content-encoding: br`, as the host's
 // encoder made it (jsh has no Brotli encoder).
@@ -57,7 +51,7 @@ describe('zlib Brotli decompression (kernel)', () => {
   after(() => jsh?.close());
 
   it('the real got asks for br (process.versions.brotli) and decodes a br response, whole and streamed', async () => {
-    assert.equal(version('got'), '16.2.0');
+    assertPinned('got');
     await jsh.kernel.writeFile(
       '/os/got-br.mjs',
       `import got from 'got';
@@ -116,7 +110,7 @@ d.end(fs.readFileSync('/os/second.br'), () => console.log(Buffer.concat(out).toS
   });
 
   it('the real axios asks for br and decodes a br response', async () => {
-    assert.equal(version('axios'), '1.21.1');
+    assertPinned('axios');
     await jsh.kernel.writeFile(
       '/os/axios-br.cjs',
       `const axios = require('axios');

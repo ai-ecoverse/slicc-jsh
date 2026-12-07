@@ -1,12 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { devPackageTree, withJsh } from './helpers.mjs';
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+import { assertPinned, devPackageTree, withJsh } from './helpers.mjs';
 
 // The golden async-local-storage-node22 pins where the store is carried as
 // in Node: the kernel's ctx.asyncContext carries it across a native await.
@@ -94,7 +88,7 @@ setTimeout(() => console.log('next timer', als.getStore()), 5);
   });
 
   it('the real playwright-core loads (it makes an AsyncLocalStorage at load) and its request context GETs a loopback server', async () => {
-    assert.equal(version('playwright-core'), '1.65.1');
+    assertPinned('playwright-core');
     for (const [path, data] of devPackageTree('playwright-core')) await jsh.kernel.writeFile(`/os${path}`, data);
     await jsh.kernel.writeFile(
       '/os/pw.js',

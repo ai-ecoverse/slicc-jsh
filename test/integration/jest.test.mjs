@@ -1,17 +1,11 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { devPackageTree, lockedPackageTree, withJsh } from './helpers.mjs';
+import { assertPinned, devPackageTree, lockedPackageTree, withJsh } from './helpers.mjs';
 
 // fork and its IPC channel: socketpairs and spawn's fds (ai-ecoverse/slicc-kernel#1093).
 // Node's own, as unrs-resolver loads node:wasi: once per process jest runs.
 const WASI_WARNING =
   /^\(node:\d+\) ExperimentalWarning: WASI is an experimental feature and might change at any time\n\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)\n/;
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
 
 // The real jest 30 runs a project's tests in the kernel. On its way it calls
 // process.constructor without new (jest-util's createProcessObject), copies
@@ -61,7 +55,7 @@ test.each([[1, 1, 2], [2, 3, 5]])('%i + %i', (a, b, c) => expect(a + b).toBe(c))
   after(() => jsh?.close());
 
   it('runs a project in band: passing suites, and a failing one with its diff and source frame', async () => {
-    assert.equal(version('jest'), '30.5.2');
+    assertPinned('jest');
     const r = await jsh.run(['node', '/node_modules/jest/bin/jest.js', '--runInBand', '--no-cache', '--ci'], { cwd: '/os/proj' });
     assert.equal(r.status, 1, r.stderr);
     // Node's own warning as unrs-resolver loads node:wasi (host Node on a

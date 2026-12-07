@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { devPackageTree, withJsh, wrapCommandMain } from './helpers.mjs';
+import { assertPinned, devPackageTree, withJsh, wrapCommandMain } from './helpers.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
 // Workers on the kernel's JS threads (ai-ecoverse/slicc-kernel#1094).
 
 // The real piscina and tinypool run tasks on worker threads. Their workers
@@ -41,7 +40,7 @@ module.exports.textLength = ({ text }) => text.length;
   };
 
   it('piscina in each of its atomics modes: tasks on two threads, a moved buffer, a message bigger than the mailbox, an ES module task', async () => {
-    assert.equal(version('piscina'), '5.3.2');
+    assertPinned('piscina');
     const lines = await run(`const { Piscina } = require('piscina');
 (async () => {
   for (const atomics of ['sync', 'async', 'disabled']) {
@@ -67,7 +66,7 @@ module.exports.textLength = ({ text }) => text.length;
   });
 
   it('tinypool with and without useAtomics: tasks on two threads', async () => {
-    assert.equal(version('tinypool'), '2.2.0');
+    assertPinned('tinypool');
     const lines = await run(`(async () => {
   const { Tinypool } = await import('tinypool');
   for (const useAtomics of [true, false]) {

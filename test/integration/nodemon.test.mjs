@@ -6,13 +6,7 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { devPackageFiles, devPackageTree, withJshAndSh } from './helpers.mjs';
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+import { assertPinned, devPackageFiles, devPackageTree, withJshAndSh } from './helpers.mjs';
 
 describe('nodemon (kernel)', () => {
   let jsh;
@@ -25,7 +19,7 @@ describe('nodemon (kernel)', () => {
 
   // nodemon handles SIGTERM itself: it stops the app and quits with 143.
   it('runs the app with a channel, restarts it when the file changes, and quits with 143 on SIGTERM', async () => {
-    assert.equal(version('nodemon'), '3.1.14');
+    assertPinned('nodemon');
     await jsh.kernel.writeFile('/os/nm/app.js', "console.log('app v1', typeof process.send);\n");
     // The driver edits app.js once v1 has run, and stops nodemon once v2 has.
     await jsh.kernel.writeFile(
