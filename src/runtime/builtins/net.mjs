@@ -330,18 +330,24 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
         throw Object.assign(new Error('slicc-jsh: the socket has no connection to upgrade'), { code: 'ERR_NOT_SUPPORTED' });
       }
       const conn = this.#conn;
+      const reading = this.#reading;
+      this.#reading = null;
       this.#detached = true;
       this.#owner = owner;
       this.#wantRead();
-      // What was written in plain text goes out before the handshake.
-      await this.#lastWrite.catch(() => {});
-      // The pump's pending read ends (a TypeError it ignores); a chunk the
-      // kernel is still reading stays queued in the stream for the TLS side.
+      try {
+        await conn.stopReading();
+      } catch {
+        /* ignore */
+      }
       try {
         this.#reader?.releaseLock();
       } catch {
         /* ignore */
       }
+      const read = await reading?.catch(() => null);
+      if (read && !read.done && !this.destroyed) this.#deliver(read.value);
+      await this.#lastWrite.catch(() => {});
       try {
         this.#writer?.releaseLock();
       } catch {
@@ -629,14 +635,28 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
 
     #finishConnStarted = false;
     #readableEof = false;
+    #reading = null;
+
+    #deliver(value) {
+      const buf =
+        value instanceof Uint8Array
+          ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+          : Buffer.from(value);
+      this.#bytesRead += buf.length;
+      const more = runInResource(this.#resource, this.push, this, [buf]);
+      handles.notify();
+      return more;
+    }
 
     async #pumpRead() {
       try {
         for (;;) {
+          if (this.#detached) return;
           // Track each read so settlement notifies drainLoop (socket handle alone
           // stays ref'd and would not wake waitForProgress).
           // An unref'd socket (an idle keep-alive one) doesn't keep the program alive.
           const reading = this.#reader.read();
+          this.#reading = reading;
           const hold = this.#refed ? { kind: 'promise' } : null;
           if (hold) handles.add(hold);
           this.#readHold = hold;
@@ -645,6 +665,7 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
             if (this.#readHold === hold) this.#readHold = null;
           });
           if (this.#detached) return;
+          this.#reading = null;
           if (this.#idleTimer) this._touch();
           if (done) {
             this.#readableEof = true;
@@ -654,13 +675,7 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
             break;
           }
           if (this.#kept) continue;
-          const buf =
-            value instanceof Uint8Array
-              ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
-              : Buffer.from(value);
-          this.#bytesRead += buf.length;
-          const more = runInResource(this.#resource, this.push, this, [buf]);
-          handles.notify();
+          const more = this.#deliver(value);
           await Promise.resolve();
           if (!more) await this.#waitForRead();
         }
