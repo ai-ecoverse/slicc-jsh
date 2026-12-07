@@ -7,27 +7,36 @@ import { watchdog } from '../../scripts/watchdog.mjs';
 const program = `
 const { fork } = require('child_process');
 const net = require('net');
+const fs = require('fs');
+const when = process.argv[2];
 if (process.send) {
   process.on('message', (m, socket) => {
     if (!socket) return process.send('the child got ' + m);
-    process.send('the child got ' + m + ' and a socket');
+    if (when === 'exits') {
+      fs.writeFileSync(__dirname + '/exits.out', 'the child got ' + m.text + ' and a socket\\n');
+      fs.existsSync(__dirname + '/.the-child-wrote');
+      return socket.destroy();
+    }
+    process.send('the child got ' + m.text + ' and a socket');
     socket.on('data', (d) => socket.end('the child got ' + JSON.stringify(String(d))));
     socket.write('ready\\n');
   });
   return;
 }
-const when = process.argv[2];
-const later = when === 'later' ? setImmediate : (fn) => fn();
+const later = when === 'at once' ? (fn) => fn() : setImmediate;
 const parent = [];
 const client = [];
-const child = fork(__filename);
+const child = fork(__filename, [when]);
 const messages = [];
 child.on('message', (m) => messages.push(m));
 const server = net.createServer((socket) => {
   socket.on('data', (d) => parent.push('the parent got ' + JSON.stringify(String(d))));
   socket.once('data', () =>
     later(() => {
-      parent.push('send returned ' + child.send('socket', socket, (err) => parent.push('send callback ' + err)));
+      const message = { text: 'socket' };
+      parent.push('send returned ' + child.send(message, socket, (err) => parent.push('send callback ' + err)));
+      message.text = 'a message changed after the send';
+      if (when === 'exits') process.exit(0);
       parent.push('a plain send returned ' + child.send('plain'));
     })
   );
@@ -186,11 +195,14 @@ describe('child_process send of a socket that is being read (kernel)', () => {
     await jsh?.close();
   });
 
-  const check = async (argv, stdout) => {
+  const check = async (argv, stdout, output) => {
     let closed;
+    let wrote;
     const parentClosed = new Promise((resolve) => (closed = resolve));
+    const childWrote = new Promise((resolve) => (wrote = resolve));
     setTestSyscallHook(({ op, path }) => {
       if (op !== 'path-request') return;
+      if (path === '/os/.the-child-wrote') wrote();
       if (path === '/os/.the-parent-closed-the-sent-socket') closed();
       if (path === '/os/.the-child-reads-the-socket') return parentClosed;
     });
@@ -210,6 +222,10 @@ describe('child_process send of a socket that is being read (kernel)', () => {
       const run = jsh.run(['node', 'send.js', ...argv], { onStdout: watch.seen, onStderr });
       const result = await Promise.race([run, stuck]);
       assert.deepEqual([result.status, result.stdout, result.stderr], [0, stdout, '']);
+      if (output === undefined) return;
+      await Promise.race([childWrote, stuck]);
+      const written = await jsh.kernel.readFile('/os/exits.out').then((bytes) => new TextDecoder().decode(bytes), () => '');
+      assert.equal(written, output);
     } finally {
       watch.stop();
       setTestSyscallHook(undefined);
@@ -250,4 +266,7 @@ describe('child_process send of a socket that is being read (kernel)', () => {
         'send callback null',
       ])
     ));
+
+  it('a program that exits right after the send: the child still gets the socket', () =>
+    check(['exits'], '', 'the child got socket and a socket\n'));
 });

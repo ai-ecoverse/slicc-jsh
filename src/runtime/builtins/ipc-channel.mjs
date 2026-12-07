@@ -626,7 +626,19 @@ export function setupChannel({ target, channel, serializationMode, serialization
       const stopped = handle && stopping.get(handle);
       if (stopped) {
         this._handleQueue = [];
-        stopped.then(() => write(message, handle, options, callback, obj, true));
+        let serialized;
+        const capture = {
+          writeUtf8String: (req, data) => ((serialized = ['writeUtf8String', data]), 0),
+          writeBuffer: (req, data) => ((serialized = ['writeBuffer', data]), 0),
+        };
+        writeChannelMessage(capture, {}, message, handle);
+        const exitFlush = (process._exitFlush ??= new Set());
+        const flush = () => {
+          if (!exitFlush.delete(flush)) return;
+          write(message, handle, options, callback, obj, (req) => channel[serialized[0]](req, serialized[1], handle));
+        };
+        exitFlush.add(flush);
+        stopped.then(flush);
         return channel.writeQueueSize < 65536 * 2;
       }
     } else if (this._handleQueue && !(message && (message.cmd === 'NODE_HANDLE_ACK' || message.cmd === 'NODE_HANDLE_NACK'))) {
@@ -634,7 +646,7 @@ export function setupChannel({ target, channel, serializationMode, serialization
       return this._handleQueue.length === 1;
     }
 
-    write(message, handle, options, callback, obj, false);
+    write(message, handle, options, callback, obj);
 
     // If the other end is more than two reads behind, stop sending.
     return channel.writeQueueSize < 65536 * 2;
@@ -642,7 +654,7 @@ export function setupChannel({ target, channel, serializationMode, serialization
 
   function write(message, handle, options, callback, obj, stopped) {
     const req = {};
-    const err = writeChannelMessage(channel, req, message, handle);
+    const err = stopped ? stopped(req) : writeChannelMessage(channel, req, message, handle);
     const wasAsyncWrite = streamBaseState[kLastWriteWasAsync];
 
     if (err === 0) {
