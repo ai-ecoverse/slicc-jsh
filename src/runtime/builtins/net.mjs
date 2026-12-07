@@ -79,13 +79,13 @@ export const kStartTls = Symbol('slicc-jsh.net.startTls');
 export const kStartNow = Symbol('slicc-jsh.net.startNow');
 /** A TLS socket's error for a failed read or write (a fatal alert), or undefined for errnoError's. */
 export const kIoError = Symbol('slicc-jsh.net.ioError');
-export const kServesTls = Symbol('slicc-jsh.net.servesTls');
 export const kDropHandshake = Symbol('slicc-jsh.net.dropHandshake');
 export const kIpc = Symbol('slicc-jsh.net.ipc');
 const kConn = Symbol('slicc-jsh.net.conn');
 const kListener = Symbol('slicc-jsh.net.listener');
 const kOwner = Symbol('slicc-jsh.net.owner');
 const kLend = Symbol('slicc-jsh.net.lend');
+const kReadAccepted = Symbol('slicc-jsh.net.readAccepted');
 
 function dropping(tls, conn) {
   if (typeof tls?.select !== 'function') return tls;
@@ -304,15 +304,19 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
         this.readableFlowing = false;
       } else {
         handles.add(this.#handle);
-        if (!deferRead) void this.#pumpRead();
-        else {
-          nextTick(() => {
-            if (!this.#detached && this.#reader) void this.#pumpRead();
-          });
-        }
+        if (deferRead) this.#readDeferred = true;
+        else void this.#pumpRead();
       }
       if (quiet) return;
       makeCallback(process, this.#resource, this.#emitConnect, this);
+    }
+
+    #readDeferred = false;
+
+    [kReadAccepted]() {
+      if (!this.#readDeferred) return;
+      this.#readDeferred = false;
+      if (!this.#detached && this.#reader) void this.#pumpRead();
     }
 
     #emitConnect() {
@@ -1419,8 +1423,9 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
           const socket = new Socket({ allowHalfOpen: Boolean(this.allowHalfOpen) });
           this.#connections++;
           socket[kServer] = this;
-          socket._attach(conn, { deferRead: this[kServesTls] === true, paused: this.pauseOnConnect === true });
+          socket._attach(conn, { deferRead: true, paused: this.pauseOnConnect === true });
           makeCallback(process, resource, this.emit, this, ['connection', socket]);
+          socket[kReadAccepted]();
           handles.notify();
         }
       } catch (err) {
