@@ -1,11 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { devPackageFiles, withJsh } from './helpers.mjs';
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
+import { assertPinned, devPackageFiles, withJsh } from './helpers.mjs';
 
 // ws requires tls at load, even for plain ws://. The golden tls-node22 pins
 // the module's surface against Node; here the real package runs in a kernel
@@ -18,8 +13,7 @@ describe('tls (kernel)', () => {
   after(() => jsh?.close());
 
   it('the real ws loads, and its server and client echo over http upgrade', async () => {
-    const version = JSON.parse(readFileSync(join(root, 'node_modules/ws/package.json'), 'utf8')).version;
-    assert.equal(version, JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies.ws);
+    assertPinned('ws');
     for (const [path, data] of devPackageFiles('ws')) {
       await jsh.kernel.writeFile(`/os${path}`, data);
     }

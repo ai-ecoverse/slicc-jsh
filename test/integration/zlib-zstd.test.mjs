@@ -1,13 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { constants, zstdCompressSync } from 'node:zlib';
-import { devPackageTree, withJsh } from './helpers.mjs';
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+import { assertPinned, devPackageTree, withJsh } from './helpers.mjs';
 
 // The page a server in the kernel sends `content-encoding: zstd`, as the
 // host's encoder made it (jsh has no zstd encoder).
@@ -60,7 +54,7 @@ describe('zlib zstd decompression (kernel)', () => {
   after(() => jsh?.close());
 
   it('the real got asks for zstd (process.versions.zstd) and decodes a zstd response, whole and streamed', async () => {
-    assert.equal(version('got'), '16.2.0');
+    assertPinned('got');
     assert.ok(pageZst.length > 1400, 'the streamed body comes in several pieces');
     await jsh.kernel.writeFile(
       '/os/got-zstd.mjs',
@@ -95,7 +89,7 @@ server.close();
   });
 
   it('the real axios decodes a zstd response, unasked and with advertiseZstdAcceptEncoding', async () => {
-    assert.equal(version('axios'), '1.21.1');
+    assertPinned('axios');
     await jsh.kernel.writeFile(
       '/os/axios-zstd.cjs',
       `const axios = require('axios');

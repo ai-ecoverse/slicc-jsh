@@ -1,13 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { fakeUplink } from '@ai-ecoverse/slicc-kernel/testing';
-import { devPackageTree, withJsh } from './helpers.mjs';
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+import { assertPinned, devPackageTree, withJsh } from './helpers.mjs';
 
 // got and ioredis require dns at load (got through cacheable-lookup, and
 // http2 too). The golden dns-node22 pins the module's surface against Node;
@@ -90,7 +84,7 @@ console.log('servers', JSON.stringify(dns.getServers()), 'hints', dns.ADDRCONFIG
   });
 
   it('the real got loads (it needs http2 and dns at load) and GETs and POSTs to a loopback server by name', async () => {
-    assert.equal(version('got'), '16.2.0');
+    assertPinned('got');
     await jsh.kernel.writeFile(
       '/os/got-get.mjs',
       `import http from 'node:http';
@@ -128,7 +122,7 @@ server.close();
   });
 
   it('the real ioredis loads (it needs dns at load) and talks RESP to a server in the kernel', async () => {
-    assert.equal(version('ioredis'), '6.1.0');
+    assertPinned('ioredis');
     await jsh.kernel.writeFile(
       '/os/ioredis.js',
       `const net = require('net');

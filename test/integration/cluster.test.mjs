@@ -1,15 +1,9 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { devPackageTree, withJsh } from './helpers.mjs';
+import { assertPinned, devPackageTree, withJsh } from './helpers.mjs';
 
 // fork's IPC channel (ai-ecoverse/slicc-kernel#1093): cluster.fork works
 // there (golden cluster-fork-node22).
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
 
 // The golden cluster-trace-events-node22 pins both modules against Node;
 // here the real prom-client's cluster aggregation runs as the primary, and
@@ -23,7 +17,7 @@ describe('cluster (kernel)', () => {
   after(() => jsh?.close());
 
   it("the real prom-client's AggregatorRegistry (it requires cluster) aggregates as the primary with no workers", async () => {
-    assert.equal(version('prom-client'), '15.1.3');
+    assertPinned('prom-client');
     await jsh.kernel.writeFile(
       '/os/prom.js',
       `const client = require('prom-client');

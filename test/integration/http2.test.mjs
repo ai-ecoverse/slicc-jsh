@@ -1,12 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { devPackageTree, withJsh } from './helpers.mjs';
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+import { assertPinned, devPackageTree, withJsh } from './helpers.mjs';
 
 // axios and the AWS SDK's @smithy/node-http-handler require http2 at load and
 // use it only behind an option. The golden http2-node22 pins the module's
@@ -28,7 +22,7 @@ const server = http.createServer((req, res) => {
 });`;
 
   it('the real axios loads and GETs and POSTs over http to a loopback server', async () => {
-    assert.equal(version('axios'), '1.21.1');
+    assertPinned('axios');
     await jsh.kernel.writeFile(
       '/os/axios-get.js',
       `${server}
@@ -60,7 +54,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
 
   it("the real @smithy/node-http-handler (the AWS SDK v3's) loads, and its NodeHttpHandler sends a request", async () => {
-    assert.equal(version('@smithy/node-http-handler'), '4.14.2');
+    assertPinned('@smithy/node-http-handler');
     await jsh.kernel.writeFile(
       '/os/smithy.js',
       `${server}

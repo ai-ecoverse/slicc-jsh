@@ -1,12 +1,6 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { devPackageTree, withJsh } from './helpers.mjs';
-
-const root = fileURLToPath(new URL('../..', import.meta.url));
-const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+import { assertPinned, devPackageTree, withJsh } from './helpers.mjs';
 
 // http-proxy-agent rewrites req.path to the absolute URL and calls
 // req._implicitHeader() to render the head again (ai-ecoverse/slicc-jsh#323).
@@ -19,7 +13,7 @@ describe('http-proxy-agent (kernel)', () => {
   after(() => jsh?.close());
 
   it('the real http-proxy-agent sends GET and POST through a plain http proxy in absolute form', async () => {
-    assert.equal(version('http-proxy-agent'), '9.1.0');
+    assertPinned('http-proxy-agent');
     await jsh.kernel.writeFile(
       '/os/proxied.js',
       `const http = require('http');
