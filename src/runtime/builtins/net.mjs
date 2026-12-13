@@ -434,6 +434,7 @@ export function createNet({ ctx, process, Buffer, handles, getStream, timers = g
           handles,
           run().catch((err) => {
             this.connecting = false;
+            this._closeAfterHandlingError = true;
             if (!this.destroyed) this.destroy(err);
           })
         );
