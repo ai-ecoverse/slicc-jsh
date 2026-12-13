@@ -101,6 +101,30 @@ const cases = {
   },
   'closed from a timer': () => {
     const { port1, port2 } = new MessageChannel();
+    let held = 2;
+    const delivered = () => {
+      if (--held) return;
+      setTimeout(() => {
+        port1.close();
+        log('closed in a timer');
+        setImmediate(() => log('immediate'));
+      }, 5);
+    };
+    port1.on('message', (m) => {
+      log('1 message', m);
+      delivered();
+    });
+    port1.on('close', () => log('1 closed'));
+    port2.on('message', (m) => {
+      log('2 message', m);
+      delivered();
+    });
+    port2.on('close', () => log('2 closed'));
+    port2.postMessage('x');
+    port1.postMessage('y');
+  },
+  'closed from a timer before its messages': () => {
+    const { port1, port2 } = new MessageChannel();
     port1.on('message', (m) => log('1 message', m));
     port1.on('close', () => log('1 closed'));
     port2.on('message', (m) => log('2 message', m));
@@ -112,6 +136,7 @@ const cases = {
       log('closed in a timer');
       setImmediate(() => log('immediate'));
     }, 5);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   },
   'closed in a handler': () => {
     const { port1, port2 } = new MessageChannel();
