@@ -31,6 +31,24 @@ const plainHttp = (label, server) =>
     });
   });
 
+const closing = (label, server) =>
+  new Promise((resolve) => {
+    const ev = [];
+    let c;
+    server.on('tlsClientError', (err, socket) => ev.push(`tlsClientError ${err.code}, destroyed ${socket.destroyed}`));
+    server.on('connection', () => {
+      server.close(() => {
+        console.log(`${label} | ${ev.join(', ')} | server closed`);
+        resolve();
+      });
+      c.write('GET / HTTP/1.1\r\nHost: x\r\n\r\n');
+    });
+    listen(server).then((port) => {
+      c = net.connect(port, '127.0.0.1');
+      c.on('error', () => {});
+    });
+  });
+
 const silent = (label, server) =>
   new Promise((resolve) => {
     const ev = [];
@@ -59,6 +77,8 @@ const silent = (label, server) =>
 (async () => {
   await plainHttp('tls.Server, a plain HTTP request', tls.createServer({ key, cert }, () => {}));
   await plainHttp('https.Server, a plain HTTP request', https.createServer({ key, cert }, () => {}));
+  await closing('tls.Server, closed before a plain HTTP request', tls.createServer({ key, cert }, () => {}));
+  await closing('https.Server, closed before a plain HTTP request', https.createServer({ key, cert }, () => {}));
   await silent('tls.Server, handshakeTimeout, a client that never says hello', tls.createServer({ key, cert, handshakeTimeout: 300 }, () => {}));
   console.log('done');
 })();

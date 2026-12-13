@@ -1367,12 +1367,14 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         if (!parent) return callback(e);
         // Node's TLSWrap#close: the socket under it goes, then this one's 'close'.
         const closed = () => this.emit('close', Boolean(err));
+        const afterError = this._closeAfterHandlingError;
+        if (afterError) callback(e);
         if (parent._readableState?.closeEmitted) process.nextTick(closed);
         else {
           parent.once('close', closed);
           if (!parent.destroyed) parent.destroy();
         }
-        callback(e);
+        if (!afterError) callback(e);
       });
     }
 
