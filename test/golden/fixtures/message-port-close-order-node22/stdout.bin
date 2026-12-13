@@ -103,6 +103,12 @@ closed in a timer
 immediate
 1 closed
 2 closed
+== closed from a timer before its messages: status 0
+closed in a timer
+2 message y
+immediate
+1 closed
+2 closed
 == closed in a handler: status 0
 2 message x
 tick
