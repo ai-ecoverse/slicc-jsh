@@ -91,7 +91,7 @@
     "browserify-zlib": "0.2.0",
     "chai": "6.3.0",
     "chai-http": "5.2.1",
-    "chokidar": "6.0.0",
+    "chokidar": "6.0.1",
     "cjs-module-lexer": "2.3.0",
     "embedded-postgres": "18.4.0-beta.17",
     "esbuild": "0.28.2",
