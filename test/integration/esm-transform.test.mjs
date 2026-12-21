@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as acorn from 'acorn';
 import {
   rewriteDynamicImports,
   shouldRunAsEsm,
@@ -141,5 +142,70 @@ export const y = 1;
     assert.match(params.bodyCode, /function\(func\)/);
     assert.match(params.bodyCode, /function\(object, source\)/);
     assert.doesNotMatch(params.bodyCode, /function\(__live/);
+  });
+  describe('keeps the statement boundaries Node draws with ASI (ai-ecoverse/slicc-jsh#1585)', () => {
+    const statementLines = (code, sourceType) => {
+      const ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType, allowAwaitOutsideFunction: true, locations: true });
+      const lines = [];
+      const visit = (node) => {
+        if (Array.isArray(node)) return node.forEach(visit);
+        if (!node || typeof node.type !== 'string') return;
+        if (/Statement$|Declaration$/.test(node.type) && !/^(Empty|Import|Export)/.test(node.type)) {
+          lines.push(`${node.loc.start.line}:${node.type}`);
+        }
+        for (const [key, value] of Object.entries(node)) if (key !== 'loc') visit(value);
+      };
+      visit(ast);
+      return lines;
+    };
+    const keeps = (src) => {
+      const { bodyCode } = transformEsm(src, '/os/asi.mjs');
+      assert.deepEqual(statementLines(bodyCode, 'script'), statementLines(src, 'module'), bodyCode);
+      return bodyCode;
+    };
+    const imports = "import assert from 'node:assert';\nimport { timer, go, tag, list } from './u.mjs';\n";
+
+    it('the two-file case: a call of an import after a member call with no semicolon', () => {
+      keeps("import { timer, go } from './u.mjs';\ntimer.start('x')\n\ngo();\n");
+    });
+
+    it('a call of an import at the start of a line after an unterminated statement', () => {
+      keeps(`${imports}const a = 1\ngo('a')\nconst s = 'x'\ngo()\nfoo()\ngo()\n`);
+    });
+
+    it('a member access of an import at the start of a line after an unterminated statement', () => {
+      keeps(`${imports}const a = 1\ntimer.start('a')\nfoo()\ngo().name\nconst s = 'x'\ngo().start()\n`);
+    });
+
+    it('a template tag of an import at the start of a line after an unterminated statement', () => {
+      keeps(`${imports}const s = 'x'\ntag\`t \${1}\`\nconst b = [s]\ntag\`u\`.length\n`);
+    });
+
+    it('a line starting with ( [ or a template after an import', () => {
+      keeps(`${imports}const c = go\n('p')\nconst i = list\n[1]\nconst t = tag\n\`t\`\nfoo()\ngo\n('p')\nfoo()\nlist\n[0]\nfoo()\ntag\n\`t\`\n`);
+    });
+
+    it("emscripten's shapes: tools/compiler.mjs at the top level, src/modules.mjs in a method", () => {
+      keeps(`${imports}timer.start('startup')\n\ngo();\nexport const LibraryManager = {\n  load() {\n    timer.start('load')\n\n    assert(!this.loaded);\n  },\n};\n`);
+    });
+
+    it('statement lists: blocks, a directive, switch cases, static blocks, arrow bodies', () => {
+      keeps(`${imports}function f() {\n  'use strict'\n  go()\n}\n{\n  const a = 1\n  go()\n}\nswitch (1) {\n  case 1:\n    foo()\n    go()\n}\nclass K {\n  static {\n    const a = 1\n    go()\n  }\n}\nconst g = () => {\n  const a = 1\n  tag\`t\`\n}\n`);
+    });
+
+    it('a statement that is not in a list gets no empty statement before it', () => {
+      const code = keeps(`${imports}if (false) go()\nelse go()\nfor (const i of []) go()\nwhile (false) go()\nlabel: go()\ndo go()\nwhile (false)\n`);
+      assert.doesNotMatch(code, /;\(0, __live/);
+    });
+
+    it('a line after a removed import or export', () => {
+      keeps("const x = [1]\nexport { x }\n[1, 2].forEach(f)\nfoo()\nimport { go } from './u.mjs'\n(bar)()\nexport * from './u.mjs'\n`t`.length\nexport { go as g } from './u.mjs'\n(bar)()\n");
+    });
+
+    it('a call at the start of a statement keeps its line, and its column maps back', () => {
+      const { bodyCode, columnShifts } = transformEsm(`${imports}const a = 1\ngo()\n`, '/os/asi.mjs');
+      assert.equal(bodyCode.split('\n')[3].trimEnd(), ';(0, __live["go"])()');
+      assert.deepEqual(columnShifts[4], [[0, 2, 16, 1]]);
+    });
   });
 });

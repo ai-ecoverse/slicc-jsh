@@ -167,7 +167,7 @@ export function transformEsm(source, filename, sourceUrl = filename) {
         bindLive(s.local.name, `${ns}[${JSON.stringify(imported)}]`, namedCheck);
       }
     }
-    replacements.push({ start: stmt.start, end: stmt.end, text: '' });
+    replacements.push({ start: stmt.start, end: stmt.end, text: ';' });
   }
 
   // --- Pass 1b: export declarations ---
@@ -190,7 +190,7 @@ export function transformEsm(source, filename, sourceUrl = filename) {
           `for (const __k of Object.keys(${ns})) { if (__k !== 'default' && !Object.prototype.hasOwnProperty.call(__exports, __k)) Object.defineProperty(__exports, __k, { enumerable: true, configurable: true, get: () => ${ns}[__k] }); }`
         );
       }
-      replacements.push({ start: stmt.start, end: stmt.end, text: '' });
+      replacements.push({ start: stmt.start, end: stmt.end, text: ';' });
       continue;
     }
 
@@ -235,7 +235,7 @@ export function transformEsm(source, filename, sourceUrl = filename) {
             s.local.type === 'Identifier' ? s.local.name : s.local.value;
           bindExport(exported, `${ns}[${JSON.stringify(local)}]`);
         }
-        replacements.push({ start: stmt.start, end: stmt.end, text: '' });
+        replacements.push({ start: stmt.start, end: stmt.end, text: ';' });
         continue;
       }
 
@@ -260,7 +260,7 @@ export function transformEsm(source, filename, sourceUrl = filename) {
         const local = s.local.type === 'Identifier' ? s.local.name : s.local.value;
         bindExport(exported, local);
       }
-      replacements.push({ start: stmt.start, end: stmt.end, text: '' });
+      replacements.push({ start: stmt.start, end: stmt.end, text: ';' });
     }
   }
 
@@ -329,7 +329,7 @@ export function transformEsm(source, filename, sourceUrl = filename) {
       const lineStart = body.lastIndexOf('\n', r.start - 1) + 1;
       const line = newlines(body.slice(0, r.start)) + 1;
       // A call of an import, `(0, __live["f"])(…)`: V8 names the `(` after it.
-      const called = r.text.startsWith('(0, __live[') ? 1 : 0;
+      const called = /^;?\(0, __live\[/.test(r.text) ? 1 : 0;
       (columnShifts[line] ??= []).push([r.start - lineStart, r.end - lineStart, r.text.length - span.length, called]);
     }
   }
@@ -441,6 +441,11 @@ function isValueReference(node, parent) {
  * Respects function/block shadowing.
  */
 function rewriteLiveIdentifiers(ast, liveLocals, replacements) {
+  const statementStarts = new Set();
+  walk(ast, (node) => {
+    const list = node.type === 'SwitchCase' ? node.consequent : node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'StaticBlock' ? node.body : null;
+    if (list) for (const stmt of list) if (stmt.type === 'ExpressionStatement') statementStarts.add(stmt.start);
+  });
   const visit = (node, parent, shadows) => {
     if (!node || typeof node !== 'object') return;
     // Expand `{ x }` / `{ x, y }` shorthand when `x` is an imported live binding.
@@ -475,7 +480,7 @@ function rewriteLiveIdentifiers(ast, liveLocals, replacements) {
         replacements.push({
           start: node.start,
           end: node.end,
-          text: called ? `(0, ${ref})` : ref,
+          text: called ? `${statementStarts.has(node.start) ? ';' : ''}(0, ${ref})` : ref,
         });
       }
       return;
