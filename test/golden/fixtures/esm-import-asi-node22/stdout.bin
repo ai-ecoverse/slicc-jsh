@@ -1,0 +1,51 @@
+-- ./m.mjs
+go ran
+-- ./call.mjs
+call after a number no receiver
+call after a string no receiver
+call after an arrow no receiver
+call after a call no receiver
+-- ./member.mjs
+start member after a number
+x no receiver
+start member after a call
+member of a call after a string no receiver
+member of a call after a string
+member of a call after a string, at the line start no receiver
+-- ./template.mjs
+[ 'a' ]
+inline |:3:no receiver
+-- ./after-binding.mjs
+paren after an import no receiver
+{ name: 'paren after an import' }
+one
+template after an import |:4:no receiver
+x
+paren after an import at the line start no receiver
+y
+z
+-- ./blocks.mjs
+start load
+method body no receiver
+after a directive no receiver
+block no receiver
+start case
+switch case no receiver
+static block no receiver
+undefined
+else no receiver
+label no receiver
+do once no receiver
+-- ./removed.mjs
+after export 1
+after export 2
+a
+after import
+after export from no receiver
+-- ./stack.mjs
+stack.mjs:3:13
+x
+at stack.mjs:5:1
+at stack.mjs:7:3
+[ 'stack.mjs:9:14' ]
+stack.mjs:12:13 1
