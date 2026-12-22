@@ -29,6 +29,12 @@ const BOOLEAN_FLAGS = new Set([
   '--report-on-fatalerror',
   '--report-on-signal',
   '--report-uncaught-exception',
+  '--tls-min-v1.0',
+  '--tls-min-v1.1',
+  '--tls-min-v1.2',
+  '--tls-min-v1.3',
+  '--tls-max-v1.2',
+  '--tls-max-v1.3',
 ]);
 
 /** V8's report for a flag it couldn't take, then Node's "bad option" for it and for the flags Node 22.22 passes V8 after it. */
@@ -314,7 +320,15 @@ function jshKnows(word, watch = false) {
  * `watch`: whether this kernel can run --watch (an IPC channel to the child,
  * and fs.watch). Without it --watch and its options stay bad options.
  */
-export function parseNodeArgv(argv, { nodeOptions, watch = false, refuse } = {}) {
+export function parseNodeArgv(argv, options) {
+  const parsed = parseWithNodeOptions(argv, options);
+  if (parsed.options?.includes('--tls-min-v1.3') && parsed.options.includes('--tls-max-v1.2')) {
+    return { error: `${argv[0] ?? 'node'}: either --tls-min-v1.3 or --tls-max-v1.2 can be used, not both`, status: 9 };
+  }
+  return parsed;
+}
+
+function parseWithNodeOptions(argv, { nodeOptions, watch = false, refuse } = {}) {
   const argv0 = argv[0] ?? 'node';
   if (typeof nodeOptions === 'string' && nodeOptions !== '') {
     const env = parseNodeOptions(nodeOptions, argv0, { watch, refuse });

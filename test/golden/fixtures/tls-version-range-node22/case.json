@@ -1,0 +1,6 @@
+{
+  "description": "ai-ecoverse/slicc-jsh#1603: minVersion and maxVersion limit a TLS client's and a TLS server's versions, as Node 22: every range on each side against a default peer, both sides limited, TLS over a socket, a bare TLSSocket, a secureContext, an SNI context's range (ignored), setSecureContext, --tls-max-v1.2 and --tls-min-v1.3, and names that aren't versions",
+  "argv": ["main.js"],
+  "shim": true,
+  "packages": ["@ai-ecoverse/wasm-tls-engine"]
+}

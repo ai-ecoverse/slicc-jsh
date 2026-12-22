@@ -28,6 +28,7 @@ import { kConnectTls, kDetach, kDropHandshake, kIoError, kIpc, kStartNow, kStart
 import { certificateObject, isIssuedBy, likelyIssued, parseCertificate } from './x509.mjs';
 import { lockedKeyError } from './tls-key.mjs';
 import { ERRNO } from '../node-bindings.mjs';
+import { isLoopbackHost } from './http-fetch.mjs';
 
 // tls.connect's options on its socket (Node's kConnectOptions).
 const kConnectOptions = Symbol('slicc-jsh.tls.connectOptions');
@@ -45,6 +46,7 @@ const kThrown = Symbol('slicc-jsh.tls.thrown');
 const kOwnCert = Symbol('slicc-jsh.tls.ownCert');
 const kOwnKey = Symbol('slicc-jsh.tls.ownKey');
 const kLeafRefusal = Symbol('slicc-jsh.tls.leafRefusal');
+const kVersions = Symbol('slicc-jsh.tls.versions');
 const kOwnLeaf = Symbol('slicc-jsh.tls.ownLeaf');
 const kErrorEmitted = Symbol('slicc-jsh.tls.errorEmitted');
 const kHandshakeTimeout = Symbol('slicc-jsh.tls.handshakeTimeout');
@@ -581,6 +583,12 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
       toV('minimum', minVersion, exports.DEFAULT_MIN_VERSION),
       toV('maximum', maxVersion, exports.DEFAULT_MAX_VERSION)
     );
+    if (!secureProtocol) {
+      this.context[kVersions] = {
+        minVersion: minVersion ?? exports.DEFAULT_MIN_VERSION,
+        maxVersion: maxVersion ?? exports.DEFAULT_MAX_VERSION,
+      };
+    }
     if (secureOptions) validateInteger(secureOptions, 'secureOptions');
   }
 
@@ -892,14 +900,27 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
   }
 
   /** The kernel's `tls` for a connect: verification is jsh's (Node's rule, above). */
-  function kernelRequest(options, servername, ca) {
+  function kernelRequest(options, servername, ca, context) {
     const alpn = alpnNames(options.ALPNProtocols);
     return {
       ...(servername ? { servername } : {}),
       ...(alpn ? { alpn } : {}),
       rejectUnauthorized: false,
       ...(ca ? { ca } : {}),
+      ...context?.context?.[kVersions],
     };
+  }
+
+  function versionLimit({ minVersion, maxVersion } = {}) {
+    if (minVersion === 'TLSv1.3') return "minVersion 'TLSv1.3'";
+    if (maxVersion === 'TLSv1.2') return "maxVersion 'TLSv1.2'";
+    return undefined;
+  }
+
+  function engineRefusal(err, what, versions) {
+    const detail = String(err?.detail ?? err?.cause?.detail ?? '');
+    if (!/cannot limit the TLS version/.test(detail)) return undefined;
+    return noTls(what, `${versionLimit(versions)} needs @ai-ecoverse/wasm-tls-engine 4.3.0-3 or later, and the installed one is older`);
   }
 
   /**
@@ -925,8 +946,10 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
   }
 
   /** A kernel refusal as Node's error (or ERR_NOT_SUPPORTED for what it won't do). */
-  function refusal(err, { what, options, ca, own, overSocket }) {
+  function refusal(err, { what, options, ca, own, overSocket, versions }) {
     const code = err?.code ?? err?.cause?.code;
+    const oldEngine = engineRefusal(err, what, versions);
+    if (oldEngine) return oldEngine;
     // The key's errors (the engine's, before anything is dialled) as Node's.
     // Without a passphrase OpenSSL decrypts with an empty one: a bad decrypt.
     if (code === 'ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED') return osslError('ERR_OSSL_BAD_DECRYPT');
@@ -940,6 +963,10 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
     if (code === 'ENOTSUP') {
       if (own) return noTls(what, "a client certificate needs a host the kernel's uplink routes");
       if (ca) return noTls(what, "a custom ca needs a host the kernel's uplink routes");
+      const limit = isLoopbackHost(options.host) ? undefined : versionLimit(versions);
+      if (limit) {
+        return noTls(what, `${limit} needs a host the kernel's uplink routes: this one is reached through the transport, which makes its own TLS connection and can't promise a version`);
+      }
       return noTls(what, "the kernel's TLS goes through its transport, which has no loopback");
     }
     if (code === 'EOPNOTSUPP' || (overSocket && code === 'EINVAL' && !err?.detail)) {
@@ -991,6 +1018,8 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
     ERR_SSL_HTTP_REQUEST: ['0A00009C', 'tls_validate_record_header'],
     ERR_SSL_DATA_LENGTH_TOO_LONG: ['0A000092', 'tls_validate_record_header'],
     ERR_SSL_UNEXPECTED_MESSAGE: ['0A0000F4', 'ossl_statem_client_read_transition'],
+    ERR_SSL_NO_PROTOCOLS_AVAILABLE: ['0A0000BF', 'tls_setup_handshake'],
+    ERR_SSL_UNSUPPORTED_PROTOCOL: ['0A000102', 'tls_early_post_process_client_hello'],
   };
 
   /** A failed read or write on the kernel's session as Node's error, or undefined. */
@@ -1034,6 +1063,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
     if (code === 'ERR_TLS_HANDSHAKE_TIMEOUT') return nodeError(Error, code, 'TLS handshake timeout');
     const reset = readReset(err);
     if (reset) return reset;
+    if (/protocol not within min\/max boundaries/.test(detail)) return sslError('ERR_SSL_UNSUPPORTED_PROTOCOL', detail);
     for (const [pattern, id, reason] of SERVER_FAILURES) if (pattern.test(detail)) return sslReason(id, reason);
     if (code === 'ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED') return osslError('ERR_OSSL_BAD_DECRYPT');
     if (typeof code === 'string' && Object.hasOwn(OSSL_ERRORS, code)) return osslError(code);
@@ -1057,6 +1087,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
       ...(options.rejectUnauthorized ? {} : { rejectUnauthorized: false }),
       ...(alpn ? { alpn } : {}),
       ...(options.handshakeTimeout > 0 ? { handshakeTimeout: options.handshakeTimeout } : {}),
+      ...context[kVersions],
     };
   }
 
@@ -1204,7 +1235,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         refused: (err) => {
           if (this[kRefusal]) return this[kRefusal];
           if (bare && (err?.code ?? err?.cause?.code) === 'EIO') return sslReason('76', 'no suitable signature algorithm');
-          return serverRefusal(err);
+          return engineRefusal(err, "a tls.Server's handshake", context[kVersions]) ?? serverRefusal(err);
         },
         keeps: (err) => err.code === 'ERR_TLS_HANDSHAKE_TIMEOUT',
         kept: (err) => this._tlsError(err),
@@ -1316,6 +1347,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         if (!this.destroyed) this.destroy(err);
       });
       const tlsOptions = this._tlsOptions;
+      const context = tlsOptions.secureContext ?? createSecureContext(tlsOptions);
       const optionsNow = () => this[kConnectOptions];
       let ca;
       let own;
@@ -1323,13 +1355,12 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         lazy: true,
         dial: () => {
           const options = optionsNow() ?? tlsOptions;
-          const context = tlsOptions.secureContext ?? options.secureContext;
           ca = options.ca ? (Array.isArray(options.ca) ? options.ca : [options.ca]) : context?.context?.[kCa];
           this[kStore] = caCertificates(ca);
           this[kOwnLeaf] = context?.context?.[kOwnCert]?.leaf;
           own = clientCredentials(context?.context);
           const servername = options.servername || tlsOptions.servername || options.host || socket._host;
-          const tls = kernelRequest({ ...options, ALPNProtocols: tlsOptions.ALPNProtocols }, servername, ca);
+          const tls = kernelRequest({ ...options, ALPNProtocols: tlsOptions.ALPNProtocols }, servername, ca, context);
           const keylog = wantsKeylog(this) ? { keylog: true } : {};
           return { host: options.host ?? socket._host, tls: { ...tls, ...kernelControlsOf(context, optionsNow()?.servername), ...keylog } };
         },
@@ -1337,7 +1368,11 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         refusedSession: (err) => {
           this[kVerifyError] = err;
         },
-        refused: (err) => refusal(err, { what: 'tls.connect over a socket', options: optionsNow() ?? {}, ca, own, overSocket: true }),
+        refused: (err) => {
+          const refused = refusal(err, { what: 'tls.connect over a socket', options: optionsNow() ?? {}, ca, own, overSocket: true, versions: context.context?.[kVersions] });
+          if (optionsNow() || refused?.code !== 'ERR_SSL_NO_PROTOCOLS_AVAILABLE') return refused;
+          return Object.assign(new Error('write EPROTO'), { errno: -ERRNO.EPROTO, code: 'EPROTO', syscall: 'write' });
+        },
         // A throwing listener (onConnectSecure's checkServerIdentity) is uncaught, as in Node.
         secured: () => {
           try {
@@ -1580,7 +1615,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         'secureOptions', 'sessionIdContext', 'privateKeyIdentifier', 'privateKeyEngine']) {
         this[k] = options[k] || undefined;
       }
-      this._sharedCreds = createSecureContext(options);
+      this._sharedCreds = createSecureContext({ ...options, minVersion: this.minVersion, maxVersion: this.maxVersion });
       if (this._sharedCreds.context[kLeafRefusal]) throw this._sharedCreds.context[kLeafRefusal];
     },
     getTicketKeys() {
@@ -1720,7 +1755,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
       });
     });
     socket.on('secure', onConnectSecure);
-    const tls = kernelRequest(options, servername, ca);
+    const tls = kernelRequest(options, servername, ca, context);
     // Where the kernel would take the transport (A1), which has no
     // certificate to show and no protocol but HTTP: its own handshake first,
     // for a host the uplink routes (another port than 443, or a check the
@@ -1748,7 +1783,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
           refusedSession: (err) => {
             socket[kVerifyError] = err;
           },
-          refused: (err) => refusal(err, { what, options: { ...options, host, port }, ca, own }),
+          refused: (err) => refusal(err, { what, options: { ...options, host, port }, ca, own, versions: context.context?.[kVersions] }),
         },
       },
     ]);

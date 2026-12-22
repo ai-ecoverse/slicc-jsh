@@ -10,7 +10,7 @@ import { queueMicrotask, resourceHere, runInResource } from '../async-context.mj
 import { ERRNO } from '../node-bindings.mjs';
 
 export function writeRefusal(err) {
-  if (err?.library !== 'SSL routines') return err;
+  if (err?.library !== 'SSL routines' || err.code === 'ERR_SSL_NO_PROTOCOLS_AVAILABLE') return err;
   return Object.assign(new Error(`write EPROTO ${err.message}`), { errno: -ERRNO.EPROTO, code: 'EPROTO', syscall: 'write' });
 }
 
