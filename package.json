@@ -107,7 +107,7 @@
     "jest": "30.5.2",
     "lefthook": "2.3.3",
     "minimatch": "11.0.13",
-    "monocart-coverage-reports": "3.3.1",
+    "monocart-coverage-reports": "3.3.2",
     "nats": "2.29.3",
     "node-inspect-extracted": "3.3.6",
     "nodemailer": "10.6.7",
