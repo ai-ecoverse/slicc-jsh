@@ -9,8 +9,10 @@ import { nodeError, validateBoolean, validateInt32 } from '../node-errors.mjs';
 import { queueMicrotask, resourceHere, runInResource } from '../async-context.mjs';
 import { ERRNO } from '../node-bindings.mjs';
 
+export const UNSENT = new Set(['ERR_SSL_NO_PROTOCOLS_AVAILABLE', 'ERR_SSL_CALLED_A_FUNCTION_YOU_SHOULD_NOT_CALL']);
+
 export function writeRefusal(err) {
-  if (err?.library !== 'SSL routines' || err.code === 'ERR_SSL_NO_PROTOCOLS_AVAILABLE') return err;
+  if (err?.library !== 'SSL routines' || UNSENT.has(err.code)) return err;
   return Object.assign(new Error(`write EPROTO ${err.message}`), { errno: -ERRNO.EPROTO, code: 'EPROTO', syscall: 'write' });
 }
 

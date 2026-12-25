@@ -1,0 +1,6 @@
+{
+  "description": "ai-ecoverse/slicc-jsh#1606: secureProtocol sets both ends of a TLS client's and a TLS server's range, as Node 22: every method on each side against a peer of every version, the methods for the other side, names that aren't methods, minVersion or maxVersion beside it, TLS over a socket, a bare TLSSocket, a secureContext, an https.Agent, setSecureContext, an SNI context, the version flags, and https.request under them",
+  "argv": ["main.js"],
+  "shim": true,
+  "packages": ["@ai-ecoverse/wasm-tls-engine"]
+}

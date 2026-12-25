@@ -92,8 +92,7 @@ const fetchFailed = (cause) => Object.assign(new TypeError('fetch failed'), { ca
  * answered as undici's fetch answers: redirects followed (or manual / error),
  * gzip, deflate and br bodies decoded, AbortSignal, `fetch failed` errors.
  */
-async function loopbackFetch(getHttp, getZlib, request, target, initHeaders) {
-  const http = getHttp();
+async function loopbackFetch({ getHttp, getHttps, getZlib, route }, request, target, initHeaders) {
   const signal = request.signal;
   if (signal?.aborted) throw signal.reason;
   let method = request.method;
@@ -116,7 +115,7 @@ async function loopbackFetch(getHttp, getZlib, request, target, initHeaders) {
     const res = await new Promise((resolve, reject) => {
       const outgoing = {};
       for (const [k, v] of headers) outgoing[k] = v;
-      const req = http.request({
+      const req = (addr.secure ? getHttps() : getHttp()).request({
         host: addr.host,
         port: addr.port,
         method,
@@ -163,7 +162,7 @@ async function loopbackFetch(getHttp, getZlib, request, target, initHeaders) {
         }
       }
       if (isBadPort(url)) throw fetchFailed(new Error('bad port'));
-      const next = kernelRoute(url);
+      const next = route(url);
       if (!next) {
         // Off the loopback: the platform's fetch takes it from here.
         return { handoff: new Request(url, { method, headers, body, redirect: request.redirect, signal }) };
@@ -279,7 +278,14 @@ function toResponse(res, { method, signal, request, getZlib }, url, redirected) 
   return response;
 }
 
-export function createFetch(ctx, { handles, getHttp, getZlib } = {}) {
+function socketRoute(url) {
+  const secure = url.protocol === 'https:';
+  if (!secure && url.protocol !== 'http:') return null;
+  return { host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port || (secure ? 443 : 80)), secure };
+}
+
+export function createFetch(ctx, { handles, getHttp, getHttps, getZlib, tlsLimited } = {}) {
+  const route = (url) => kernelRoute(url) ?? (tlsLimited?.() ? socketRoute(url) : null);
   const track = (p) => (handles ? trackPromise(handles, p) : p);
   async function fetch(input, init) {
     if (typeof ctx.fetch !== 'function') {
@@ -308,10 +314,10 @@ export function createFetch(ctx, { handles, getHttp, getZlib } = {}) {
     if (request) {
       const url = new URL(request.url);
       if (isBadPort(url)) throw fetchFailed(new Error('bad port'));
-      if (getHttp) target = kernelRoute(url);
+      if (getHttp) target = route(url);
     }
     if (target) {
-      const result = await track(loopbackFetch(getHttp, getZlib, request, target, init?.headers));
+      const result = await track(loopbackFetch({ getHttp, getHttps, getZlib, route }, request, target, init?.headers));
       if (result.response) return handles ? trackBody(result.response, track) : result.response;
       input = result.handoff;
       init = undefined;
