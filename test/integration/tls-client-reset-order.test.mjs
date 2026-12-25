@@ -8,6 +8,8 @@ import { withJsh, wrapCommandMain } from './helpers.mjs';
 import { node22Bin, node22Env } from '../../scripts/node22.mjs';
 import { watchdog } from '../../scripts/watchdog.mjs';
 
+Object.assign(process.env, { FORCE_COLOR: '1', NO_COLOR: '1' });
+
 const program = `
 const net = require('net');
 const tls = require('tls');

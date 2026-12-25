@@ -30,7 +30,7 @@ import {
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNodeKernel } from '@ai-ecoverse/slicc-kernel/node';
-import { node22Bin, node22Env } from './node22.mjs';
+import { baselineEnv, node22Bin, node22Env } from './node22.mjs';
 import { watchdog } from './watchdog.mjs';
 import { devPackageTree, packageFiles } from '../test/integration/helpers.mjs';
 
@@ -82,11 +82,6 @@ function loadCase(name) {
   const dir = join(fixturesDir, name);
   const meta = JSON.parse(readFileSync(join(dir, 'case.json'), 'utf8'));
   return { name, dir, meta };
-}
-
-function baselineEnv(env) {
-  const { NO_COLOR, FORCE_COLOR, NODE_DISABLE_COLORS, NODE_OPTIONS, ...rest } = env;
-  return rest;
 }
 
 const MAX_BUFFER = 4 * 1024 * 1024;
