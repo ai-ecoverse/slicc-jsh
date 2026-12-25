@@ -54,12 +54,17 @@ export function node22Bin() {
   throw new Error(`cannot get node@${NODE22_VERSION} with npx:\n${failures.join('\n')}`);
 }
 
+export function baselineEnv(env) {
+  const { NO_COLOR, FORCE_COLOR, NODE_DISABLE_COLORS, NODE_OPTIONS, ...rest } = env;
+  return rest;
+}
+
 /**
  * An environment for a baseline run: `env` with Node 22's directory first on
  * PATH, so a fixture that runs `node` (a child process) gets Node 22 too, as
  * under npx (which puts the fetched package's bin first).
  */
-export function node22Env(env = process.env) {
+export function node22Env(env = baselineEnv(process.env)) {
   const dir = dirname(node22Bin());
   const sep = process.platform === 'win32' ? ';' : ':';
   return { ...env, PATH: [dir, env.PATH ?? ''].filter(Boolean).join(sep) };

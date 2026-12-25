@@ -34,6 +34,7 @@ before(async () => {
   kernelSite = await startSite();
   hostSite = await startSite();
   host = hostJshWith(SLICCY_BROWSER);
+  Object.assign(process.env, { FORCE_COLOR: '1', NO_COLOR: '1' });
 }, { timeout: 900_000 });
 
 after(async () => {

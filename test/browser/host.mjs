@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { baselineEnv } from '../../scripts/node22.mjs';
 
 const hostJsh = fileURLToPath(new URL('../../dist/host/jsh.mjs', import.meta.url));
 
@@ -30,7 +31,7 @@ export function hostJshWith(spec) {
       return new Promise((resolve) => {
         const child = spawn(process.execPath, [hostJsh, ...args], {
           cwd,
-          env: { ...process.env, PNPM_HOME: home, ...env },
+          env: { ...baselineEnv(process.env), PNPM_HOME: home, ...env },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         let stdout = '';

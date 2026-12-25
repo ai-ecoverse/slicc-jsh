@@ -10,10 +10,12 @@ import { createServer as createTlsServer } from 'node:tls';
 import { devPackageTree, withJsh } from './helpers.mjs';
 import { makeCa, selfSigned } from './tls-certs.mjs';
 import { TLSSocket } from 'node:tls';
-import { node22Bin } from '../../scripts/node22.mjs';
+import { node22Bin, node22Env } from '../../scripts/node22.mjs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { fileURLToPath } from 'node:url';
+
+Object.assign(process.env, { FORCE_COLOR: '1', NO_COLOR: '1' });
 
 const modules = fileURLToPath(new URL('../../node_modules', import.meta.url));
 
@@ -74,7 +76,7 @@ function listen(server) {
 
 function hostNode(dir, file, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(node22Bin(), [join(dir, file), ...args], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(node22Bin(), [join(dir, file), ...args], { cwd: dir, env: node22Env(), stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => (stdout += d));

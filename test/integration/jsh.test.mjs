@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withJsh } from './helpers.mjs';
+import { baselineEnv } from '../../scripts/node22.mjs';
+
+Object.assign(process.env, { FORCE_COLOR: '1', NO_COLOR: '1' });
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const hostJsh = join(root, 'dist/host/jsh.mjs');
@@ -128,7 +131,7 @@ describe('kernel jsh', () => {
 
 describe('host jsh', () => {
   const runHost = (args, cwd) =>
-    spawnSync(process.execPath, [hostJsh, ...args], { cwd, encoding: 'utf8', timeout: 30_000 });
+    spawnSync(process.execPath, [hostJsh, ...args], { cwd, encoding: 'utf8', timeout: 30_000, env: baselineEnv(process.env) });
 
   it('ignores the slicc export condition', () => {
     const dir = mkdtempSync(join(tmpdir(), 'jsh-host-'));
@@ -153,7 +156,7 @@ describe('host jsh', () => {
         cwd: dir,
         encoding: 'utf8',
         timeout: 30_000,
-        env: { ...process.env, PNPM_HOME: dir },
+        env: { ...baselineEnv(process.env), PNPM_HOME: dir },
       });
       assert.equal(r.stderr, '');
       assert.equal(r.stdout, GLOBAL_OUT);
@@ -174,7 +177,7 @@ describe('host jsh', () => {
       const r = spawnSync(join(dir, 'tool.jsh'), ['--n', '3'], {
         cwd: dir,
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        env: { ...baselineEnv(process.env), PATH: `${bin}:${process.env.PATH}` },
       });
       assert.equal(r.stderr, '');
       assert.equal(r.stdout, 'tool 3\n');
