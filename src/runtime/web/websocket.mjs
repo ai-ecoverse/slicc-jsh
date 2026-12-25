@@ -4,6 +4,7 @@
  */
 
 import { NodeExitError } from '../exit.mjs';
+import { openTlsWebSocket } from './websocket-tls.mjs';
 
 const CONNECTING = 0;
 const OPEN = 1;
@@ -71,7 +72,7 @@ function errorEvent(error) {
   });
 }
 
-export function createWebSocket(ctx, { handles, trackPromise } = {}) {
+export function createWebSocket(ctx, { handles, trackPromise, getHttps, tlsLimited } = {}) {
   class WebSocket extends EventTarget {
     static CONNECTING = CONNECTING;
     static OPEN = OPEN;
@@ -207,7 +208,10 @@ export function createWebSocket(ctx, { handles, trackPromise } = {}) {
       // (without a handle the process can exit before the catch runs — m2g/ws2.js).
       const open = (async () => {
         try {
-          const socket = await ctx.websocket(url, protocols != null ? { protocols } : undefined);
+          const socket =
+            url.startsWith('wss:') && tlsLimited?.()
+              ? await openTlsWebSocket(getHttps(), url, protocols)
+              : await ctx.websocket(url, protocols != null ? { protocols } : undefined);
           if (this.#closed) {
             socket.close();
             return;

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { connect as tcp, createServer as createTcp } from 'node:net';
 import { createServer as createHttpsServer } from 'node:https';
 import { createServer as createTlsServer, TLSSocket } from 'node:tls';
+import { createHash } from 'node:crypto';
+import { WebSocketServer } from 'ws';
 import { withJsh } from './helpers.mjs';
 import { makeCa } from './tls-certs.mjs';
 
@@ -30,7 +32,7 @@ function pipeTo(port) {
 
 function recordingTransport(seen) {
   return {
-    traits: { manualRedirects: true, encodedBodies: false, maxRequestBody: 1 << 20, websocket: false, streamingBodies: true },
+    traits: { manualRedirects: true, encodedBodies: false, maxRequestBody: 1 << 20, websocket: true, streamingBodies: true },
     async fetch(req) {
       seen.push(`${req.method} ${req.url}`);
       return {
@@ -43,6 +45,67 @@ function recordingTransport(seen) {
         cancel: async () => {},
       };
     },
+    async websocket(req) {
+      seen.push(`WebSocket ${req.url}`);
+      throw Object.assign(new Error('from the transport'), { code: 'ECONNREFUSED' });
+    },
+  };
+}
+
+const serverFrame = (first, payload = '') => {
+  const bytes = Buffer.from(payload);
+  const head = bytes.length < 126 ? [first, bytes.length] : [first, 126, bytes.length >> 8, bytes.length & 255];
+  return Buffer.concat([Buffer.from(head), bytes]);
+};
+
+const HANDSHAKES = {
+  '/noconn': ({ accept }) => ['Upgrade: websocket', accept],
+  '/badaccept': () => ['Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Accept: x'],
+  '/ext': ({ whole }) => [...whole, 'Sec-WebSocket-Extensions: permessage-deflate'],
+  '/other': ({ whole }) => [...whole, 'Sec-WebSocket-Protocol: other'],
+};
+
+const NORMAL = Buffer.from([3, 232]);
+const FRAMES = {
+  '/fragments': [serverFrame(0x01, 'a'), serverFrame(0x89, 'ping'), serverFrame(0x8a, 'pong'), serverFrame(0x80, 'b'), serverFrame(0x88, NORMAL)],
+  '/burst': [...Array.from({ length: 50 }, (_, i) => serverFrame(0x81, `${i}`)), serverFrame(0x88, NORMAL)],
+  '/nocode': [serverFrame(0x88)],
+  '/masked': [Buffer.from([0x81, 0x82, 1, 2, 3, 4, 105, 107])],
+  '/reserved': [serverFrame(0xc1, 'hi')],
+  '/opcode': [serverFrame(0x83)],
+  '/longping': [serverFrame(0x89, 'x'.repeat(126))],
+  '/continuation': [serverFrame(0x80)],
+  '/nested': [serverFrame(0x01), serverFrame(0x81)],
+  '/huge': [Buffer.from([0x82, 127, 0, 0, 1, 0, 0, 0, 0, 0])],
+  '/utf8': [serverFrame(0x81, Buffer.from([0xff]))],
+  '/onebyte': [serverFrame(0x88, 'x')],
+  '/badcode': [serverFrame(0x88, Buffer.from([3, 231]))],
+};
+
+function rawWebSocket(said) {
+  return (socket) => {
+    socket.on('error', () => {});
+    let head = '';
+    socket.on('data', function first(chunk) {
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      socket.off('data', first);
+      const path = head.split(' ')[1];
+      const key = /sec-websocket-key: (.*)\r\n/i.exec(head)[1];
+      const accept = `Sec-WebSocket-Accept: ${createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')}`;
+      const whole = ['Upgrade: websocket', 'Connection: Upgrade', accept];
+      const lines = HANDSHAKES[path]?.({ accept, whole }) ?? whole;
+      const reply = Buffer.from(['HTTP/1.1 101 Switching Protocols', ...lines, '', ''].join('\r\n'));
+      socket.write(Buffer.concat([reply, ...(FRAMES[path] ?? [])]));
+      if (path === '/drop') socket.end();
+      socket.on('data', (c) => {
+        const size = c[1] & 127;
+        const payload = Buffer.from(c.subarray(6, 6 + size).map((b, i) => b ^ c[2 + (i & 3)]));
+        const opcode = c[0] & 15;
+        said.push(`${path} ${opcode} ${opcode === 8 && size ? payload.readUInt16BE(0) : payload}`);
+        if (opcode === 8) socket.end();
+      });
+    });
   };
 }
 
@@ -100,6 +163,16 @@ const fetched = async (label, url, options) => {
     console.log(label + ': ' + e.message + ', ' + e.cause.code + ' ' + e.cause.message);
   }
 };
+const socketed = (label, url, protocols, opened) => new Promise((resolve) => {
+  const events = [];
+  const done = (event) => { events.push(event); console.log(label + ': ' + events.join(', ')); resolve(); };
+  const ws = new WebSocket(url, protocols);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { events.push('open' + (ws.protocol && ' ' + ws.protocol)); opened?.(ws); };
+  ws.onmessage = (e) => { events.push(typeof e.data === 'string' ? e.data : e.data.byteLength + ' bytes'); if (e.data === 'bye') ws.close(3001, 'done'); };
+  ws.onerror = (e) => done(e.error.message + ', ' + e.error.cause.code + ' ' + e.error.cause.message);
+  ws.onclose = (e) => done('close ' + e.code + ' ' + e.reason + ' ' + e.wasClean + ' ' + ws.bufferedAmount);
+});
 const loopback = (label, serverOptions, clientOptions) => new Promise((resolve) => {
   const server = tls.createServer({ ...own, ...serverOptions }, (s) => s.end('hello'));
   let refused = '';
@@ -126,6 +199,7 @@ describe('minVersion and maxVersion reach the kernel handshake', () => {
   let jsh;
   let ports;
   const seen = [];
+  const said = [];
   const servers = [];
 
   async function listen(server) {
@@ -148,13 +222,27 @@ describe('minVersion and maxVersion reach the kernel handshake', () => {
     const leaf = ca.server('secure.test');
     const telling = (s) => s.end(`server saw ${s.getProtocol()}`);
     const { key, cert } = leaf;
+    const echoing = createHttpsServer({ key, cert });
+    const accepting = new WebSocketServer({ noServer: true, handleProtocols: (offered) => [...offered].at(-1) });
+    echoing.on('upgrade', (req, socket, head) => {
+      if (req.url !== '/') {
+        socket.end(`HTTP/1.1 ${req.url === '/moved' ? '302 Found' : '404 Not Found'}\r\nLocation: /\r\nContent-Length: 0\r\n\r\n`);
+        return;
+      }
+      accepting.handleUpgrade(req, socket, head, (ws) => {
+        ws.send(`server saw ${req.socket.getProtocol()}`);
+        ws.on('message', (data, binary) => ws.send(data, { binary }));
+      });
+    });
     ports = {
+      ws: await listen(echoing),
       any: await listen(createTlsServer({ key, cert }, telling)),
       only12: await listen(createTlsServer({ key, cert, maxVersion: 'TLSv1.2' }, telling)),
       https: await listen(createHttpsServer({ key, cert }, (req, res) => {
         if (req.url.startsWith('/to?')) res.writeHead(307, { location: decodeURIComponent(req.url.slice(4)) });
         res.end(`server saw ${req.socket.getProtocol()}${req.method === 'GET' ? '' : ` in a ${req.method}`}`);
       })),
+      raw: await listen(createTlsServer({ key, cert }, rawWebSocket(said))),
       starttls: await listen(
         createTcp((sock) => {
           sock.on('error', () => {});
@@ -348,6 +436,71 @@ await fetched('fetch from it', 'https://browser.test/');
     assert.deepEqual(seen, ['GET http://browser.test/']);
     assert.deepEqual(await run("await fetched('default', 'https://browser.test/');", ['--tls-min-v1.2']), ['default: 200 from the transport']);
     assert.deepEqual(seen, ['GET https://browser.test/']);
+  });
+
+  it('--tls-min-v1.3, --tls-max-v1.2 and tls.DEFAULT_MIN_VERSION limit new WebSocket to a wss: URL', async () => {
+    const body = `
+const at = 'wss://secure.test:' + ports.ws;
+await socketed('one message', at, undefined, (ws) => ws.send('bye'));
+await socketed('protocols', at.replace('wss:', 'https:'), ['a', 'b'], (ws) => {
+  for (const data of ['text', '', new Uint8Array(3), 'x'.repeat(200), new Uint8Array(200000), 'bye']) ws.send(data);
+});
+await socketed('closed at once', at, 'a', (ws) => { ws.send('last'); ws.close(); });
+await socketed('refused', at + '/none');
+await socketed('a redirect', at + '/moved');
+await socketed('a host only the transport reaches', 'wss://browser.test/');
+`;
+    const lines = (version, limit) => [
+      `one message: open, server saw ${version}, bye, close 3001 done true 0`,
+      `protocols: open b, server saw ${version}, text, , 3 bytes, ${'x'.repeat(200)}, 200000 bytes, bye, close 3001 done true 0`,
+      'closed at once: open a, close 1005  true 0',
+      'refused: websocket failed, EPROTO the server answered the upgrade with 404 Not Found',
+      'a redirect: websocket failed, EPROTO the server answered the upgrade with 302 Found',
+      `a host only the transport reaches: websocket failed, ${refusal('tls.connect to browser.test:443', `${limit} ${UNROUTED}`)}`,
+    ];
+    assert.deepEqual(await run(body, ['--tls-min-v1.3']), lines('TLSv1.3', "minVersion 'TLSv1.3'"));
+    assert.deepEqual(await run(body, ['--tls-max-v1.2']), lines('TLSv1.2', "maxVersion 'TLSv1.2'"));
+    assert.deepEqual(await run(`tls.DEFAULT_MIN_VERSION = 'TLSv1.3';${body}`), lines('TLSv1.3', "minVersion 'TLSv1.3'"));
+    assert.deepEqual(seen, []);
+    assert.deepEqual(await run("await socketed('a 1.2 server', 'wss://secure.test:' + ports.only12);", ['--tls-min-v1.3']), [
+      'a 1.2 server: websocket failed, EPROTO write EPROTO error:0A00042E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:SSL alert number 70',
+    ]);
+    assert.deepEqual(seen, []);
+    assert.deepEqual(await run("await socketed('default', 'wss://secure.test/'); await socketed('ws', 'ws://browser.test/');", ['--tls-min-v1.2']), [
+      'default: websocket failed, ECONNREFUSED from the transport',
+      'ws: websocket failed, ECONNREFUSED from the transport',
+    ]);
+    assert.deepEqual(seen, ['WebSocket wss://secure.test/', 'WebSocket ws://browser.test/']);
+  });
+
+  it('a limited WebSocket holds the server to RFC 6455, as undici does', async () => {
+    said.length = 0;
+    const paths = [...Object.keys(HANDSHAKES), ...Object.keys(FRAMES), '/drop'];
+    const body = `for (const path of ${JSON.stringify(paths)}) await socketed(path, 'wss://secure.test:' + ports.raw + path);
+await socketed('/plain', 'wss://secure.test:' + ports.raw + '/plain', 'a');`;
+    const failed = 'open, close 1006  false 0';
+    assert.deepEqual(await run(body, ['--tls-min-v1.3']), [
+      '/noconn: websocket failed, EPROTO the server did not accept the WebSocket key',
+      '/badaccept: websocket failed, EPROTO the server did not accept the WebSocket key',
+      '/ext: websocket failed, EPROTO the server offered an unsolicited extension',
+      '/other: websocket failed, EPROTO the server did not choose one of the subprotocols',
+      '/fragments: open, ab, close 1000  true 0',
+      `/burst: open, ${Array.from({ length: 50 }, (_, i) => i).join(', ')}, close 1000  true 0`,
+      '/nocode: open, close 1005  true 0',
+      ...['/masked', '/reserved', '/opcode', '/longping', '/continuation', '/nested', '/huge', '/utf8', '/onebyte', '/badcode', '/drop'].map((path) => `${path}: ${failed}`),
+      '/plain: websocket failed, EPROTO the server did not choose one of the subprotocols',
+    ]);
+    assert.deepEqual(said, [
+      '/fragments 10 ping',
+      '/fragments 8 1000',
+      '/burst 8 1000',
+      '/nocode 8 ',
+      ...['/masked', '/reserved', '/opcode', '/longping', '/continuation', '/nested'].map((path) => `${path} 8 1002`),
+      '/huge 8 1009',
+      '/utf8 8 1007',
+      '/onebyte 8 1002',
+      '/badcode 8 1002',
+    ]);
   });
 
   it("a loopback name the kernel's TLS doesn't serve keeps its own refusal", async () => {

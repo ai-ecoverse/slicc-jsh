@@ -481,17 +481,19 @@ export async function runNode(ctx, options = {}) {
 
   // Node's own console (lib/internal/console), on process.stdout / stderr.
   const console = process._nodeLib().consoleFor(process);
+  const getHttps = () => process._builtin('https');
+  const tlsLimited = () => tlsInternals.get(process._builtin('tls')).needsHandshake();
   const fetch = createFetch(ctx, {
     handles,
     getHttp: () => process._builtin('http'),
-    getHttps: () => process._builtin('https'),
+    getHttps,
     getZlib: () => process._builtin('zlib'),
-    tlsLimited: () => tlsInternals.get(process._builtin('tls')).needsHandshake(),
+    tlsLimited,
   });
   const restoreStreamEnds = installWebStreamEnds();
   const restorePlatform = trackPlatformAsync(handles);
   const restoreBuiltins = hideNewerBuiltins();
-  const WebSocket = createWebSocket(ctx, { handles, trackPromise, getNet: () => process._builtin('net') });
+  const WebSocket = createWebSocket(ctx, { handles, trackPromise, getHttps, tlsLimited });
   // Node's BroadcastChannel, in-process, where the kernel leaves the slot
   // writable and empty (slicc-kernel 1.92.0+). The platform's is never used.
   // (worker_threads exports it on every kernel.)
