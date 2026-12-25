@@ -8,7 +8,7 @@
 import { EventEmitter } from './events.mjs';
 import { createFetchClient, isLoopbackHost } from './http-fetch.mjs';
 import { httpInternals, kFetchVia } from './http.mjs';
-import { noTls as notSupported } from './tls.mjs';
+import { noTls as notSupported, tlsInternals } from './tls.mjs';
 import { validateObject } from '../node-errors.mjs';
 
 const TLS_CLIENT_OPTS = ['cert', 'key', 'pfx', 'ca'];
@@ -124,16 +124,18 @@ export function createHttps({ ctx, Buffer, http, handles, getTls }) {
 
   function request(input, options, callback) {
     const norm = normalize(input, options, callback);
-    if (viaSocket(norm.options)) {
+    const { cert, key, secureContext, createConnection, agent } = norm.options;
+    const used = agent === false || agent == null ? globalAgent : agent;
+    const ownTls =
+      typeof createConnection !== 'function' && used instanceof Agent && used.createConnection === Agent.prototype.createConnection;
+    const limited =
+      ownTls && secureContext == null && tlsInternals.get(tls).needsHandshake({ ...norm.options, ...(agent === false ? {} : used.options) });
+    if (limited || viaSocket(norm.options)) {
       rejectTlsOptions(norm.options, true);
       // Node's agent calls tls.connect inside https.request, so key material
       // that isn't (ERR_OSSL_*) throws from it; jsh's agent connects later.
       // Only https's own connection parses it: a createConnection of the
       // caller's (or an agent's own) gets cert and key as given, as in Node.
-      const { cert, key, secureContext, createConnection, agent } = norm.options;
-      const used = agent === false || agent == null ? globalAgent : agent;
-      const ownTls =
-        typeof createConnection !== 'function' && used instanceof Agent && used.createConnection === Agent.prototype.createConnection;
       if (ownTls && (cert != null || key != null) && secureContext == null) getTls().createSecureContext(norm.options);
       // Node's agent: false is a fresh agent of the default's kind (not a plain socket).
       const own = norm.options.agent === false && typeof norm.options.createConnection !== 'function' ? { agent: new Agent() } : {};

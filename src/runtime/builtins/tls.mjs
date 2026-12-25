@@ -24,7 +24,7 @@ import {
   validateUint32,
 } from '../node-errors.mjs';
 import { deprecate } from './util.mjs';
-import { kConnectTls, kDetach, kDropHandshake, kIoError, kIpc, kStartNow, kStartTls, kTlsSession } from './net.mjs';
+import { kConnectTls, kDetach, kDropHandshake, kIoError, kIpc, kStartNow, kStartTls, kTlsSession, UNSENT } from './net.mjs';
 import { certificateObject, isIssuedBy, likelyIssued, parseCertificate } from './x509.mjs';
 import { lockedKeyError } from './tls-key.mjs';
 import { ERRNO } from '../node-bindings.mjs';
@@ -47,6 +47,8 @@ const kOwnCert = Symbol('slicc-jsh.tls.ownCert');
 const kOwnKey = Symbol('slicc-jsh.tls.ownKey');
 const kLeafRefusal = Symbol('slicc-jsh.tls.leafRefusal');
 const kVersions = Symbol('slicc-jsh.tls.versions');
+const kLimit = Symbol('slicc-jsh.tls.limit');
+const kSide = Symbol('slicc-jsh.tls.side');
 const kOwnLeaf = Symbol('slicc-jsh.tls.ownLeaf');
 const kErrorEmitted = Symbol('slicc-jsh.tls.errorEmitted');
 const kHandshakeTimeout = Symbol('slicc-jsh.tls.handshakeTimeout');
@@ -450,6 +452,11 @@ function checkServerIdentity(hostname, cert) {
   return undefined;
 }
 
+const WRONG_SIDE = 'ERR_SSL_CALLED_A_FUNCTION_YOU_SHOULD_NOT_CALL';
+const NO_VERSIONS = { minVersion: 'TLSv1.3', maxVersion: 'TLSv1.2' };
+
+export const tlsInternals = new WeakMap();
+
 export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
   // ctx.net.connect's `tls`: HTTP/1.1 and WebSocket over TLS through the
   // embedder's transport, which does the handshake and verifies the peer
@@ -550,10 +557,22 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
   }
 
   // --- _tls_common.js: SecureContext -------------------------------------
-  function toV(which, v, def) {
-    v ??= def;
-    if (Object.hasOwn(TLS_VERSIONS, v)) return TLS_VERSIONS[v];
+  function toV(which, v) {
+    if (Object.hasOwn(TLS_VERSIONS, v)) return;
     throw nodeError(TypeError, 'ERR_TLS_INVALID_PROTOCOL_VERSION', `${JSON.stringify(v)} is not a valid ${which} TLS protocol version`);
+  }
+
+  function protocolMethod(name) {
+    const refuse = (message) => {
+      throw nodeError(TypeError, 'ERR_TLS_INVALID_PROTOCOL_METHOD', message);
+    };
+    const [, protocol, side] = /^(SSLv2|SSLv3|SSLv23|TLS|TLSv1|TLSv1_1|TLSv1_2)(?:_(server|client))?_method$/.exec(name) ?? [];
+    if (!protocol) refuse(`Unknown method: ${name}`);
+    if (protocol === 'SSLv2' || protocol === 'SSLv3') refuse(`${protocol} methods disabled`);
+    if (protocol === 'SSLv23') return { side, versions: { maxVersion: 'TLSv1.2' } };
+    if (protocol === 'TLS') return { side, versions: { minVersion: 'TLSv1', maxVersion: 'TLSv1.3' } };
+    const version = protocol.replace('_', '.');
+    return { side, versions: { minVersion: version, maxVersion: version } };
   }
 
   /** Node's native SecureContext: what was configured, nothing to handshake with. */
@@ -579,15 +598,23 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         }
       }
     }
-    this.context = new NativeSecureContext(
-      toV('minimum', minVersion, exports.DEFAULT_MIN_VERSION),
-      toV('maximum', maxVersion, exports.DEFAULT_MAX_VERSION)
-    );
-    if (!secureProtocol) {
-      this.context[kVersions] = {
-        minVersion: minVersion ?? exports.DEFAULT_MIN_VERSION,
-        maxVersion: maxVersion ?? exports.DEFAULT_MAX_VERSION,
-      };
+    const versions = {
+      minVersion: minVersion ?? exports.DEFAULT_MIN_VERSION,
+      maxVersion: maxVersion ?? exports.DEFAULT_MAX_VERSION,
+    };
+    toV('minimum', versions.minVersion);
+    toV('maximum', versions.maxVersion);
+    const method = typeof secureProtocol === 'string' ? protocolMethod(secureProtocol) : undefined;
+    Object.assign(versions, method?.versions);
+    this.context = new NativeSecureContext(TLS_VERSIONS[versions.minVersion], TLS_VERSIONS[versions.maxVersion]);
+    this.context[kVersions] = versions;
+    this.context[kSide] = method?.side;
+    if (versions.minVersion === 'TLSv1.3' || versions.maxVersion !== 'TLSv1.3') {
+      this.context[kLimit] = method
+        ? `secureProtocol '${secureProtocol}'`
+        : versions.minVersion === 'TLSv1.3'
+          ? "minVersion 'TLSv1.3'"
+          : `maxVersion '${versions.maxVersion}'`;
     }
     if (secureOptions) validateInteger(secureOptions, 'secureOptions');
   }
@@ -907,20 +934,14 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
       ...(alpn ? { alpn } : {}),
       rejectUnauthorized: false,
       ...(ca ? { ca } : {}),
-      ...context?.context?.[kVersions],
+      ...(context?.context?.[kSide] === 'server' ? NO_VERSIONS : context?.context?.[kVersions]),
     };
   }
 
-  function versionLimit({ minVersion, maxVersion } = {}) {
-    if (minVersion === 'TLSv1.3') return "minVersion 'TLSv1.3'";
-    if (maxVersion === 'TLSv1.2') return "maxVersion 'TLSv1.2'";
-    return undefined;
-  }
-
-  function engineRefusal(err, what, versions) {
+  function engineRefusal(err, what, context) {
     const detail = String(err?.detail ?? err?.cause?.detail ?? '');
     if (!/cannot limit the TLS version/.test(detail)) return undefined;
-    return noTls(what, `${versionLimit(versions)} needs @ai-ecoverse/wasm-tls-engine 4.3.0-3 or later, and the installed one is older`);
+    return noTls(what, `${context[kLimit]} needs @ai-ecoverse/wasm-tls-engine 4.3.0-3 or later, and the installed one is older`);
   }
 
   /**
@@ -946,9 +967,10 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
   }
 
   /** A kernel refusal as Node's error (or ERR_NOT_SUPPORTED for what it won't do). */
-  function refusal(err, { what, options, ca, own, overSocket, versions }) {
+  function refusal(err, { what, options, ca, own, overSocket, context }) {
     const code = err?.code ?? err?.cause?.code;
-    const oldEngine = engineRefusal(err, what, versions);
+    if (context?.[kSide] === 'server' && code === 'ERR_SSL_NO_PROTOCOLS_AVAILABLE') return sslError(WRONG_SIDE);
+    const oldEngine = engineRefusal(err, what, context);
     if (oldEngine) return oldEngine;
     // The key's errors (the engine's, before anything is dialled) as Node's.
     // Without a passphrase OpenSSL decrypts with an empty one: a bad decrypt.
@@ -963,7 +985,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
     if (code === 'ENOTSUP') {
       if (own) return noTls(what, "a client certificate needs a host the kernel's uplink routes");
       if (ca) return noTls(what, "a custom ca needs a host the kernel's uplink routes");
-      const limit = isLoopbackHost(options.host) ? undefined : versionLimit(versions);
+      const limit = isLoopbackHost(options.host) ? undefined : context?.[kLimit];
       if (limit) {
         return noTls(what, `${limit} needs a host the kernel's uplink routes: this one is reached through the transport, which makes its own TLS connection and can't promise a version`);
       }
@@ -1018,6 +1040,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
     ERR_SSL_HTTP_REQUEST: ['0A00009C', 'tls_validate_record_header'],
     ERR_SSL_DATA_LENGTH_TOO_LONG: ['0A000092', 'tls_validate_record_header'],
     ERR_SSL_UNEXPECTED_MESSAGE: ['0A0000F4', 'ossl_statem_client_read_transition'],
+    [WRONG_SIDE]: ['0A0C0101', 'ssl_undefined_function'],
     ERR_SSL_NO_PROTOCOLS_AVAILABLE: ['0A0000BF', 'tls_setup_handshake'],
     ERR_SSL_UNSUPPORTED_PROTOCOL: ['0A000102', 'tls_early_post_process_client_hello'],
   };
@@ -1087,7 +1110,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
       ...(options.rejectUnauthorized ? {} : { rejectUnauthorized: false }),
       ...(alpn ? { alpn } : {}),
       ...(options.handshakeTimeout > 0 ? { handshakeTimeout: options.handshakeTimeout } : {}),
-      ...context[kVersions],
+      ...(context[kSide] === 'client' ? {} : context[kVersions]),
     };
   }
 
@@ -1217,7 +1240,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
       this[kOwnLeaf] = context[kOwnCert]?.leaf;
       this[kHeld] = [];
       const bare = !clientCredentials(context);
-      const selects = this._SNICallback || this[kALPNCallback] || bare;
+      const selects = this._SNICallback || this[kALPNCallback] || bare || context[kSide] === 'client';
       const request = serverRequest(context, tlsOptions, selects ? (offer) => this.#select(offer, context) : undefined);
       this[kStartTls](socket, {
         server: true,
@@ -1235,7 +1258,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         refused: (err) => {
           if (this[kRefusal]) return this[kRefusal];
           if (bare && (err?.code ?? err?.cause?.code) === 'EIO') return sslReason('76', 'no suitable signature algorithm');
-          return engineRefusal(err, "a tls.Server's handshake", context[kVersions]) ?? serverRefusal(err);
+          return engineRefusal(err, "a tls.Server's handshake", context) ?? serverRefusal(err);
         },
         keeps: (err) => err.code === 'ERR_TLS_HANDSHAKE_TIMEOUT',
         kept: (err) => this._tlsError(err),
@@ -1244,6 +1267,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
     }
 
     async #select(offer, context) {
+      if (context[kSide] === 'client') return this.#drop(sslError(WRONG_SIDE));
       const servername = offer.servername;
       const protocols = [...offer.protocols];
       let alpn;
@@ -1369,8 +1393,8 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
           this[kVerifyError] = err;
         },
         refused: (err) => {
-          const refused = refusal(err, { what: 'tls.connect over a socket', options: optionsNow() ?? {}, ca, own, overSocket: true, versions: context.context?.[kVersions] });
-          if (optionsNow() || refused?.code !== 'ERR_SSL_NO_PROTOCOLS_AVAILABLE') return refused;
+          const refused = refusal(err, { what: 'tls.connect over a socket', options: optionsNow() ?? {}, ca, own, overSocket: true, context: context.context });
+          if (optionsNow() || !UNSENT.has(refused?.code)) return refused;
           return Object.assign(new Error('write EPROTO'), { errno: -ERRNO.EPROTO, code: 'EPROTO', syscall: 'write' });
         },
         // A throwing listener (onConnectSecure's checkServerIdentity) is uncaught, as in Node.
@@ -1615,7 +1639,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
         'secureOptions', 'sessionIdContext', 'privateKeyIdentifier', 'privateKeyEngine']) {
         this[k] = options[k] || undefined;
       }
-      this._sharedCreds = createSecureContext({ ...options, minVersion: this.minVersion, maxVersion: this.maxVersion });
+      this._sharedCreds = createSecureContext({ ...options, minVersion: this.minVersion, maxVersion: this.maxVersion, secureProtocol: this.secureProtocol });
       if (this._sharedCreds.context[kLeafRefusal]) throw this._sharedCreds.context[kLeafRefusal];
     },
     getTicketKeys() {
@@ -1783,7 +1807,7 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
           refusedSession: (err) => {
             socket[kVerifyError] = err;
           },
-          refused: (err) => refusal(err, { what, options: { ...options, host, port }, ca, own, versions: context.context?.[kVersions] }),
+          refused: (err) => refusal(err, { what, options: { ...options, host, port }, ca, own, context: context.context }),
         },
       },
     ]);
@@ -1831,6 +1855,12 @@ export function createTls({ ctx, process, Buffer, net, getCrypto, getFs }) {
       'tls.createSecurePair() is deprecated. Please use tls.TLSSocket instead.',
       'DEP0064'
     ),
+  });
+  tlsInternals.set(exports, {
+    needsHandshake({ secureProtocol, minVersion, maxVersion } = {}) {
+      const { context } = new SecureContext(secureProtocol, undefined, minVersion, maxVersion);
+      return context[kLimit] !== undefined || context[kSide] === 'server';
+    },
   });
   return exports;
 }

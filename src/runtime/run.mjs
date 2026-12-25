@@ -33,6 +33,7 @@ import { createWebSocket } from './web/websocket.mjs';
 import { createPorts } from './web/broadcast-channel.mjs';
 import { installPromiseState } from './node-bindings.mjs';
 import { setupChildChannel } from './builtins/ipc-channel.mjs';
+import { tlsInternals } from './builtins/tls.mjs';
 import { shadowsGlobal, undoHostArrow } from './builtins/vm.mjs';
 import { createRemotePorts, mailboxSerdes } from './web/remote-ports.mjs';
 import { installMessageEvent } from './web/message-event.mjs';
@@ -483,7 +484,9 @@ export async function runNode(ctx, options = {}) {
   const fetch = createFetch(ctx, {
     handles,
     getHttp: () => process._builtin('http'),
+    getHttps: () => process._builtin('https'),
     getZlib: () => process._builtin('zlib'),
+    tlsLimited: () => tlsInternals.get(process._builtin('tls')).needsHandshake(),
   });
   const restoreStreamEnds = installWebStreamEnds();
   const restorePlatform = trackPlatformAsync(handles);

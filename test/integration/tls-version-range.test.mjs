@@ -80,6 +80,26 @@ const get = (label, options) => new Promise((resolve) => {
     res.on('end', () => { console.log(label + ': ' + text); agent.destroy(); resolve(); });
   }).on('error', (e) => { console.log(label + ': ' + e.code + ' ' + e.message); resolve(); });
 });
+const plain = (label, options) => new Promise((resolve) => {
+  const said = (text) => { console.log(label + ': ' + text); resolve(); };
+  try {
+    https.get({ host: 'secure.test', port: ports.https, ...options }, (res) => {
+      let text = '';
+      res.on('data', (d) => (text += d));
+      res.on('end', () => said(text));
+    }).on('error', (e) => said(e.code + ' ' + e.message));
+  } catch (e) {
+    said('throws ' + e.code + ' ' + e.message);
+  }
+});
+const fetched = async (label, url, options) => {
+  try {
+    const res = await fetch(url, options);
+    console.log(label + ': ' + res.status + ' ' + (await res.text()) + (res.redirected ? ' redirected' : ''));
+  } catch (e) {
+    console.log(label + ': ' + e.message + ', ' + e.cause.code + ' ' + e.cause.message);
+  }
+};
 const loopback = (label, serverOptions, clientOptions) => new Promise((resolve) => {
   const server = tls.createServer({ ...own, ...serverOptions }, (s) => s.end('hello'));
   let refused = '';
@@ -131,7 +151,10 @@ describe('minVersion and maxVersion reach the kernel handshake', () => {
     ports = {
       any: await listen(createTlsServer({ key, cert }, telling)),
       only12: await listen(createTlsServer({ key, cert, maxVersion: 'TLSv1.2' }, telling)),
-      https: await listen(createHttpsServer({ key, cert }, (req, res) => res.end(`server saw ${req.socket.getProtocol()}`))),
+      https: await listen(createHttpsServer({ key, cert }, (req, res) => {
+        if (req.url.startsWith('/to?')) res.writeHead(307, { location: decodeURIComponent(req.url.slice(4)) });
+        res.end(`server saw ${req.socket.getProtocol()}${req.method === 'GET' ? '' : ` in a ${req.method}`}`);
+      })),
       starttls: await listen(
         createTcp((sock) => {
           sock.on('error', () => {});
@@ -220,6 +243,110 @@ await direct('no version', { ...host, port: 443, maxVersion: 'TLSv1.1' });
     assert.deepEqual(await run("await get('flag', { host: 'browser.test', agent: {} });", ['--tls-min-v1.3']), [`flag: ${refusal(at, `minVersion 'TLSv1.3' ${UNROUTED}`)}`]);
     assert.deepEqual(seen, []);
     assert.deepEqual(await run("await get('default', { host: 'browser.test', agent: {} });"), ['default: from the transport']);
+    assert.deepEqual(seen, ['GET https://browser.test/']);
+  });
+
+  it('https.request without an agent: a limit is what a real Node server sees, and any other range takes the transport', async () => {
+    assert.deepEqual(
+      await run(`
+await plain('1.2', only12);
+await plain('1.3', only13);
+await plain('at most 1.2', { maxVersion: 'TLSv1.2' });
+await plain('agent: false', { ...only12, agent: false });
+await plain('TLSv1_2_method', { secureProtocol: 'TLSv1_2_method' });
+await plain('SSLv23_method', { secureProtocol: 'SSLv23_method' });
+await plain('1.3, port 443', { ...only13, port: 443 });
+https.globalAgent.options.maxVersion = 'TLSv1.2';
+await plain('the global agent', {});
+`),
+      [
+        '1.2: server saw TLSv1.2',
+        '1.3: server saw TLSv1.3',
+        'at most 1.2: server saw TLSv1.2',
+        'agent: false: server saw TLSv1.2',
+        'TLSv1_2_method: server saw TLSv1.2',
+        'SSLv23_method: server saw TLSv1.2',
+        '1.3, port 443: server saw TLSv1.3',
+        'the global agent: server saw TLSv1.2',
+      ]
+    );
+    assert.deepEqual(seen, []);
+    const whole = ['{}', "{ minVersion: 'TLSv1.2' }", "{ minVersion: 'TLSv1', maxVersion: 'TLSv1.3' }", "{ secureProtocol: 'TLS_method' }", '{ minVersion: null, maxVersion: null }'];
+    assert.deepEqual(
+      await run(whole.map((options, i) => `await plain('${i}', ${options});`).join('\n')),
+      whole.map((_, i) => `${i}: from the transport`)
+    );
+    assert.equal(seen.length, whole.length);
+  });
+
+  it('https.request without an agent, to a host only the transport reaches, refuses a limit and asks it nothing', async () => {
+    const at = 'tls.connect to browser.test:443';
+    assert.deepEqual(
+      await run(`
+const host = { host: 'browser.test', port: 443 };
+await plain('min 1.3', { ...host, ...only13 });
+await plain('max 1.2', { ...host, maxVersion: 'TLSv1.2' });
+await plain('a method', { ...host, secureProtocol: 'TLSv1_2_method' });
+await direct('tls.connect', { ...host, servername: 'browser.test', ca: undefined, secureProtocol: 'TLSv1_2_method' });
+await plain('no version', { ...host, secureProtocol: 'TLSv1_method' });
+await plain("the server's method", { ...host, secureProtocol: 'TLS_server_method' });
+await plain('not a version', { ...host, minVersion: 'TLSv1.4' });
+await plain('not a method', { ...host, secureProtocol: 'TLSv1_3_method' });
+await plain('both', { ...host, secureProtocol: 'TLSv1_2_method', maxVersion: 'TLSv1.2' });
+`),
+      [
+        `min 1.3: ${refusal(at, `minVersion 'TLSv1.3' ${UNROUTED}`)}`,
+        `max 1.2: ${refusal(at, `maxVersion 'TLSv1.2' ${UNROUTED}`)}`,
+        `a method: ${refusal(at, `secureProtocol 'TLSv1_2_method' ${UNROUTED}`)}`,
+        `tls.connect: ${refusal(at, `secureProtocol 'TLSv1_2_method' ${UNROUTED}`)}`,
+        'no version: ERR_SSL_NO_PROTOCOLS_AVAILABLE error:0A0000BF:SSL routines:tls_setup_handshake:no protocols available',
+        "the server's method: ERR_SSL_CALLED_A_FUNCTION_YOU_SHOULD_NOT_CALL error:0A0C0101:SSL routines:ssl_undefined_function:called a function you should not call",
+        'not a version: throws ERR_TLS_INVALID_PROTOCOL_VERSION "TLSv1.4" is not a valid minimum TLS protocol version',
+        'not a method: throws ERR_TLS_INVALID_PROTOCOL_METHOD Unknown method: TLSv1_3_method',
+        'both: throws ERR_TLS_PROTOCOL_VERSION_CONFLICT TLS protocol version "TLSv1.2" conflicts with secureProtocol "TLSv1_2_method"',
+      ]
+    );
+    assert.deepEqual(seen, []);
+  });
+
+  it('--tls-min-v1.3, --tls-max-v1.2 and tls.DEFAULT_MIN_VERSION limit https.request without an agent and fetch', async () => {
+    const body = `
+const at = 'https://secure.test:' + ports.https;
+const to = (url) => at + '/to?' + encodeURIComponent(url);
+await plain('request', {});
+await fetched('fetch', at);
+await fetched('fetch, port 443', 'https://secure.test/');
+await fetched('a redirect', to(at + '/'), { method: 'POST', body: 'x' });
+await fetched('a redirect not followed', to(at + '/'), { redirect: 'manual' });
+await fetched('a redirect to a host only the transport reaches', to('https://browser.test/'));
+await fetched('fetch from it', 'https://browser.test/');
+`;
+    const lines = (version, limit) => {
+      const refused = `fetch failed, ${refusal('tls.connect to browser.test:443', `${limit} ${UNROUTED}`)}`;
+      return [
+        `request: server saw ${version}`,
+        `fetch: 200 server saw ${version}`,
+        `fetch, port 443: 200 server saw ${version}`,
+        `a redirect: 200 server saw ${version} in a POST redirected`,
+        `a redirect not followed: 307 server saw ${version}`,
+        `a redirect to a host only the transport reaches: ${refused}`,
+        `fetch from it: ${refused}`,
+      ];
+    };
+    assert.deepEqual(await run(body, ['--tls-min-v1.3']), lines('TLSv1.3', "minVersion 'TLSv1.3'"));
+    assert.deepEqual(await run(body, ['--tls-max-v1.2']), lines('TLSv1.2', "maxVersion 'TLSv1.2'"));
+    assert.deepEqual(await run(`tls.DEFAULT_MIN_VERSION = 'TLSv1.3';${body}`), lines('TLSv1.3', "minVersion 'TLSv1.3'"));
+    assert.deepEqual(seen, []);
+    assert.deepEqual(await run("await fetched('a 1.2 server', 'https://secure.test:' + ports.only12);", ['--tls-min-v1.3']), [
+      'a 1.2 server: fetch failed, EPROTO write EPROTO error:0A00042E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:SSL alert number 70',
+    ]);
+    assert.deepEqual(seen, []);
+    assert.deepEqual(await run("await fetched('http', 'http://browser.test/'); await fetched('data', 'data:,text');", ['--tls-min-v1.3']), [
+      'http: 200 from the transport',
+      'data: 200 text',
+    ]);
+    assert.deepEqual(seen, ['GET http://browser.test/']);
+    assert.deepEqual(await run("await fetched('default', 'https://browser.test/');", ['--tls-min-v1.2']), ['default: 200 from the transport']);
     assert.deepEqual(seen, ['GET https://browser.test/']);
   });
 
