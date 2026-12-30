@@ -1,5 +1,7 @@
 # @ai-ecoverse/slicc-jsh
 
+![A waffle wedge under the short leg of a felt table keeps a full glass level](https://raw.githubusercontent.com/ai-ecoverse/slicc-jsh/main/docs/hero.webp)
+
 slicc-jsh gives [slicc-kernel](https://github.com/ai-ecoverse/slicc-kernel) a Node.js 22-compatible `node` command, and a `jsh` command that runs `.jsh` scripts. It also ships a host `jsh` CLI that runs the same `.jsh` scripts on a normal machine, on the machine's own Node 22.
 
 - [Install](#install)
