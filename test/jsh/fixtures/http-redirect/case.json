@@ -1,0 +1,4 @@
+{
+  "description": "sliccy:http at a redirect: the redirect option of a client and of a request, key headers kept on the same origin and dropped at another one, and fetch's own errors",
+  "args": []
+}

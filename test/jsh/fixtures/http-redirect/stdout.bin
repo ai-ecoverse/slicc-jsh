@@ -1,0 +1,144 @@
+GET 301 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+POST 301 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+GET 302 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+POST 302 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+GET 303 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+POST 303 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+GET 307 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+POST 307 same
+  first > first
+  POST /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom content-type body="{\"refresh_token\":\"dummy\"}"
+GET 308 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+POST 308 same
+  first > first
+  POST /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom content-type body="{\"refresh_token\":\"dummy\"}"
+GET 301 other
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+POST 301 other
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+GET 302 other
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+POST 302 other
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+GET 303 other
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+POST 303 other
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+GET 307 other
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+POST 307 other
+  first > other
+  POST /land at other: idempotency-key x-custom content-type body="{\"refresh_token\":\"dummy\"}"
+GET 308 other
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+POST 308 other
+  first > other
+  POST /land at other: idempotency-key x-custom content-type body="{\"refresh_token\":\"dummy\"}"
+DELETE 303 same
+  first > first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+PUT 302 other
+  first > other
+  PUT /land at other: idempotency-key x-custom content-type body="text"
+GET 307 same, then other
+  first > first > other
+  GET /land at other: idempotency-key x-custom body=""
+redirect: follow
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+token, same
+  first > first
+  GET /land at first: authorization body=""
+token, other
+  first > other
+  GET /land at other:  body=""
+token and a key of the request, other
+  first > other
+  GET /land at other:  body=""
+client error, no redirect
+  first
+  GET /land at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+client error, same
+  first
+  TypeError: fetch failed (unexpected redirect)
+client error, other
+  first
+  TypeError: fetch failed (unexpected redirect)
+client error, POST body
+  first
+  TypeError: fetch failed (unexpected redirect)
+client error, request follow
+  first > other
+  GET /land at other: idempotency-key x-custom body=""
+client error, request undefined
+  first
+  TypeError: fetch failed (unexpected redirect)
+request error
+  first
+  TypeError: fetch failed (unexpected redirect)
+request error, no key
+  first
+  TypeError: fetch failed (unexpected redirect)
+request manual
+  first
+  HttpError 302 "moved"
+request bogus
+  no request
+  TypeError: not an accepted type
+request null
+  no request
+  TypeError: not an accepted type
+client bogus
+  no request
+  TypeError: not an accepted type
+key, none
+  first
+  HttpError 302 "moved"
+key, bad
+  first
+  TypeError: fetch failed (Invalid URL)
+key, data
+  first
+  TypeError: fetch failed (URL scheme must be a HTTP(S) scheme)
+key, file
+  first
+  TypeError: fetch failed (URL scheme must be a HTTP(S) scheme)
+key, loop
+  21 requests
+  TypeError: fetch failed (redirect count exceeded)
+key, utf8
+  first > first
+  GET /land/%C3%A9 at first: authorization proxy-authorization cookie x-api-key api-key xi-api-key fastly-key x-auth-token x-amz-security-token x-client-secret x-auth x-password idempotency-key x-custom body=""
+key, credentials
+  first
+  TypeError: fetch failed (cross origin not allowed for request mode "cors")
+key, aborted after a redirect
+  first > first
+  Error: stopped by the caller
+key, retry after a redirect
+  4 requests
+  HttpError 503 "busy"

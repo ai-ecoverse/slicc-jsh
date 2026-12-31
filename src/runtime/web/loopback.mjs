@@ -27,6 +27,13 @@ export function kernelRoute(url) {
   return null;
 }
 
+const isKernelLoopback = ({ hostname }) =>
+  /^(?:(?:.*\.)?localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])\.?$/i.test(hostname);
+
+export function entersLoopback(from, to) {
+  return isKernelLoopback(to) && !isKernelLoopback(from);
+}
+
 // The kernel's HTTP proxy (it takes absolute-form requests).
 const KERNEL_PROXY = Object.freeze({ host: '127.0.0.1', port: 3128, proxy: true });
 

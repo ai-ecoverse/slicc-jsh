@@ -68,7 +68,7 @@ export function createSliccyResolver({ engine, process, require }) {
     color: getColor,
     exec: getExec,
     fmt: () => fmt,
-    http: () => createHttp({ fetch: engine.fetch }),
+    http: () => createHttp({ fetch: engine.fetch, entersLoopback: engine.entersLoopback }),
     pool: () => pool,
     skill: () => createSkill({ argv: process.argv, fs: require('fs'), exec: getExec() }),
     time: () => time,
