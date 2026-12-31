@@ -1,0 +1,32 @@
+emitter true FileHandle 0
+open true true
+close event [] -1
+close() returned -1
+idle resolved undefined -1
+again resolved undefined -1
+read EBADF read file closed
+readv EBADF readv file closed
+readFile EBADF readFile file closed
+write EBADF write file closed
+writev EBADF writev file closed
+writeFile EBADF writeFile file closed
+appendFile EBADF writeFile file closed
+stat EBADF fstat file closed
+truncate EBADF ftruncate file closed
+sync EBADF fsync file closed
+datasync EBADF fdatasync file closed
+chmod EBADF fchmod file closed
+chown EBADF fchown file closed
+utimes EBADF futimes file closed
+close event while reading true
+close() waits true
+read 5 stat true
+reading resolved undefined -1
+stat EBADF fstat file closed
+the next descriptor stays open true
+after the last read -1
+close event of a close that fails -1
+lost EBADF close EBADF: bad file descriptor, close -1
+listener threw from the listener -1
+close event of a dispose -1
+disposed -1
