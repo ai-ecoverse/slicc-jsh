@@ -4,14 +4,14 @@ import { withJsh } from './helpers.mjs';
 
 const STUCK_MS = 20_000;
 
-describe('reading a device that has no data yet', () => {
+describe('a device that has no data or no room yet', () => {
   let jsh;
   let release;
   before(async () => {
     jsh = await withJsh({
       requests: {
-        kinds: { ask: {}, answer: {} },
-        async handle({ kind }) {
+        kinds: { ask: {}, upload: {}, answer: {} },
+        async handle({ kind, body }) {
           if (kind === 'answer') {
             release('answered');
             return 'ok';
@@ -22,6 +22,7 @@ describe('reading a device that has no data yet', () => {
             bound = setTimeout(resolve, STUCK_MS, 'stuck');
           });
           clearTimeout(bound);
+          if (kind === 'upload') for await (const _ of body);
           return outcome;
         },
       },
@@ -59,6 +60,36 @@ describe('reading a device that has no data yet', () => {
     it(`${name}: a timer fires while the read waits`, async () => {
       const r = await run(body);
       assert.equal(r.stdout, 'timer,8,true,answered\n', r.stderr);
+      assert.equal(r.status, 0, r.stderr);
+    });
+  }
+
+  const FULL = 'Buffer.alloc(3 << 20)';
+  const writes = {
+    'FileHandle.write': `log.push((await h.write(${FULL})).bytesWritten);`,
+    'FileHandle.writev': `log.push((await h.writev([${FULL}, Buffer.alloc(1)])).bytesWritten - 1);`,
+    'FileHandle.writeFile': `const b = ${FULL}; await h.writeFile(b); log.push(b.length);`,
+    'fs.write': `await new Promise((done) => fs.write(h.fd, ${FULL}, (err, n) => { log.push(err ?? n); done(); }));`,
+    'fs.writev': `await new Promise((done) => fs.writev(h.fd, [${FULL}], (err, n) => { log.push(err ?? n); done(); }));`,
+    'fs.writeFile': `await new Promise((done) => fs.writeFile(h.fd, ${FULL}, (err) => { log.push(err ?? 3 << 20); done(); }));`,
+    'fs.createWriteStream': `const w = fs.createWriteStream(null, { fd: h.fd, autoClose: false }); await new Promise((done) => w.end(${FULL}, done)); log.push(w.bytesWritten);`,
+  };
+  for (const [name, body] of Object.entries(writes)) {
+    it(`${name}: a timer fires while the write waits`, async () => {
+      const r = await jsh.run([
+        'node',
+        '-e',
+        `const fs = require('fs');
+        const log = [];
+        (async () => {
+          const h = await fs.promises.open('/dev/embedder', 'r+');
+          await h.write('{"kind":"upload"}\\n');
+          setTimeout(() => { log.push('timer'); fs.writeFileSync('/dev/embedder', '{"kind":"answer"}\\n'); }, 20);
+          ${body}
+          console.log(log.join(), await h.readFile('utf8'));
+        })();`,
+      ]);
+      assert.equal(r.stdout, 'timer,3145728 answered\n', r.stderr);
       assert.equal(r.status, 0, r.stderr);
     });
   }
