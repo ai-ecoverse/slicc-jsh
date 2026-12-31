@@ -50,6 +50,16 @@ const held = async (promise) => {
   await promise;
   clearInterval(hold);
 };
+const SIDE = 3000;
+const noise = () => {
+  const canvas = new OffscreenCanvas(SIDE, SIDE);
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(SIDE, SIDE);
+  const pixels = new Uint32Array(image.data.buffer);
+  for (let n = 0, x = 1; n < pixels.length; n++) pixels[n] = (x = (x * 48271) % 2147483647) | 0xff000000;
+  context.putImageData(image, 0, 0);
+  return canvas;
+};
 const modes = {
   async encode() {
     let chunks = 0;
@@ -115,6 +125,22 @@ const modes = {
     await image.copyTo(bytes);
     console.log(image.codedWidth, bytes.length);
   },
+  async blob() {
+    for (const type of ['image/png', 'image/jpeg', 'image/webp']) {
+      const blob = await noise().convertToBlob({ type });
+      console.log(blob.type, blob.size > SIDE * SIDE / 2);
+    }
+  },
+  async bitmap() {
+    const blob = noise().convertToBlob();
+    await held(blob);
+    const bitmap = await createImageBitmap(await blob);
+    console.log(bitmap.width, bitmap.height);
+  },
+  async badBitmap() {
+    const err = await createImageBitmap(new Blob([new Uint8Array(SIDE * SIDE)])).catch((e) => e);
+    console.log(err.name);
+  },
   async abandoned() {
     encodeAudio(new AudioEncoder({ output() {}, error }), 100);
     new VideoDecoder({ output() {}, error }).configure({ codec: 'vp8' });
@@ -132,10 +158,13 @@ const OUTPUT = {
   audio: 'seconds 20\n',
   failure: 'failed true\n',
   image: '1 4\n',
+  blob: 'image/png true\nimage/jpeg true\nimage/webp true\n',
+  bitmap: '3000 3000\n',
+  badBitmap: 'InvalidStateError\n',
   abandoned: 'left\n',
 };
 
-test('a WebCodecs job in flight keeps a kernel program alive', { timeout: 900_000 }, async (t) => {
+test('a WebCodecs or image job in flight keeps a kernel program alive', { timeout: 900_000 }, async (t) => {
   const k = await booted(chrome, t, { cdp: false });
   await installJsh(k, chrome, tgz);
   await k.write('/home/t/codec.mjs', PROGRAM);

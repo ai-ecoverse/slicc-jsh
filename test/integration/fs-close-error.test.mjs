@@ -65,7 +65,7 @@ describe('fs close of a file whose write-back fails (kernel)', () => {
       `close ${enospc}`,
       'write ENOSPC',
       `FileHandle.close ${enospc}`,
-      'FileHandle.close again EBADF close file closed',
+      'FileHandle.close again closed',
       `stream error ${enospc}`,
       'stream close',
       'write ENOSPC',

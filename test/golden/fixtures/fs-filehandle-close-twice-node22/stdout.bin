@@ -1,0 +1,10 @@
+idle resolved undefined resolved undefined
+idle, closed resolved undefined
+reading, same promise true
+reading 5 resolved undefined
+reading, closed resolved undefined
+lost [
+  'EBADF close EBADF: bad file descriptor, close',
+  'resolved undefined'
+]
+lost, closed resolved undefined
