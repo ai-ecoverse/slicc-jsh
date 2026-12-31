@@ -68,6 +68,7 @@ function validateId(id, name) {
 
 const DEVICE_CHUNK = 64 * 1024;
 const DEVICE_READ_MAX = 64 * 1024 * 1024;
+const LATER = Symbol('later');
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -404,6 +405,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         create: !!(flags & 0o100),
         directory: !!(flags & 0o200000),
         nofollow: !!(flags & 0o400000),
+        nonblock: !!(flags & 0o4000),
       };
     }
     const f = flags == null ? 'r' : flags;
@@ -483,35 +485,63 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
    * /dev). /dev/stdin and /dev/fd/0 stay process.stdin's (see openSync).
    */
   /**
-   * The path to open as a device (null when it isn't one): by what it is,
-   * not how it's spelled. The kernel shows /dev only by its own paths, so a
-   * link to a device is followed here first.
+   * The path to open as a device or a FIFO (null when it isn't one): by what
+   * it is, not how it's spelled. The kernel shows /dev only by its own paths,
+   * so a link to a device is followed here first.
    */
-  function devicePathOf(target) {
+  function streamAt(target) {
     if (typeof ctx.sync?.open !== 'function') return null;
     let real = target;
     if (!target.startsWith('/dev/')) {
       try {
+        let st = syncFs.lstat?.(real);
         // Follow the links by hand: the kernel's stat of one to /dev is ENOENT.
-        for (let hops = 0; syncFs.lstat?.(real)?.isSymbolicLink; hops++) {
+        for (let hops = 0; st?.isSymbolicLink; hops++) {
           if (hops >= 40) return null;
           real = path.resolve(path.dirname(real), syncFs.readlink(real));
           if (real.startsWith('/dev/')) break;
+          st = syncFs.lstat(real);
         }
+        if (real === target) return st?.isFifo ? { path: real, fifo: st } : null;
       } catch {
         return null;
       }
-      if (real === target) return null;
     }
     if (real === '/dev/stdin' || real === '/dev/fd/0') return null;
     try {
       const st = syncFs.stat(real);
-      return !st.isFile && !st.isDirectory ? real : null;
+      return !st.isFile && !st.isDirectory ? { path: real, fifo: st.isFifo ? st : null } : null;
     } catch {
       return null;
     }
   }
-  const isDevicePath = (target) => devicePathOf(target) !== null;
+
+  function openStream({ path: real, fifo }, target, fl, pathArg, how) {
+    const readable = fl.readable || fl.raw === 'r';
+    const options = {
+      read: readable,
+      write: fl.writable,
+      append: fl.append,
+      create: fl.create,
+      exclusive: fl.exclusive,
+      truncate: fl.truncate,
+      ...(fl.nonblock ? { nonblock: true } : {}),
+    };
+    const opened = (device) => {
+      const fd = nextFd++;
+      fdTable.set(fd, { path: target, flags: fl.raw, pos: 0, readable, writable: fl.writable, device, fifo, opened: fifo, nonblock: fl.nonblock });
+      return fd;
+    };
+    const refused = (err) => {
+      throw nodeFsError(err?.code || 'EIO', 'open', pathArg, err);
+    };
+    if (how === LATER && fifo && !fl.nonblock) return ctx.open(real, options).then((file) => opened(kernelStream(file.fd)), refused);
+    try {
+      return opened(ctx.sync.open(real, options));
+    } catch (err) {
+      return refused(err);
+    }
+  }
 
   /**
    * A kernel descriptor on a regular file opened read-only, so readSync reads
@@ -549,7 +579,8 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     return n;
   }
 
-  function deviceBytes() {
+  function streamBytes({ fifo }) {
+    const max = fifo ? Infinity : DEVICE_READ_MAX;
     const chunks = [];
     let total = 0;
     return {
@@ -557,7 +588,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         if (!chunk?.length) return false;
         chunks.push(chunk);
         total += chunk.length;
-        if (total > DEVICE_READ_MAX) throw nodeFsError('EFBIG', 'read', undefined);
+        if (total > max) throw nodeFsError('EFBIG', 'read', undefined);
         return true;
       },
       joined() {
@@ -572,39 +603,54 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     };
   }
 
-  function readDeviceRest(device) {
-    const bytes = deviceBytes();
-    while (bytes.add(device.read(0, DEVICE_CHUNK)));
+  function readStreamRest(ent) {
+    const bytes = streamBytes(ent);
+    while (bytes.add(ent.device.read(0, DEVICE_CHUNK)));
     return bytes.joined();
   }
 
-  function waitingDevice(fd) {
-    const ent = fdTable.get(fd);
-    return ent?.device && ent.readable && typeof ctx.read === 'function' ? ent.device : null;
+  const readFd = (fd, max) => (ctx.readFd ?? ctx.read)(fd, max);
+  const kernelStream = (fd) => ({
+    fd,
+    read: (_, len) => ctx.sync.read(fd, len),
+    write: (_, bytes) => ctx.sync.write(fd, bytes),
+    close: () => ctx.sync.close(fd),
+  });
+  const stdinEntry = { device: kernelStream(0), readable: true, writable: false, fifo: null };
+  const entryOf = (fd) => (fd === 0 ? stdinEntry : fdTable.get(fd));
+
+  function waitingStream(fd, way) {
+    const ent = entryOf(fd);
+    return ent?.device && ent[way] && !ent.nonblock && typeof ctx.read === 'function' ? ent : null;
   }
 
-  async function readDevice(device, buffer, at, len) {
+  function refuseSeek(ent, position, syscall) {
+    if (ent.fifo && position != null && position >= 0) throw nodeFsError('ESPIPE', syscall, undefined);
+  }
+
+  async function readStream(ent, buffer, at, len) {
     if (len === 0) return 0;
     try {
-      return takeChunk(await ctx.read(device.fd, len), buffer, at, len);
+      return takeChunk(await readFd(ent.device.fd, len), buffer, at, len);
     } catch (err) {
       throw nodeFsError(err?.code || 'EIO', 'read', undefined, err);
     }
   }
 
   function readLater(fd, buffer, offset, length, position) {
-    const device = waitingDevice(fd);
-    if (!device) return syncApi.readSync(fd, buffer, offset, length, position);
+    const ent = waitingStream(fd, 'readable');
+    if (!ent) return syncApi.readSync(fd, buffer, offset, length, position);
     const params = parseReadSyncArgs(buffer, offset, length, position);
-    readPosition(params.position, params.length);
-    return readDevice(device, buffer, params.bufOffset, params.length);
+    refuseSeek(ent, readPosition(params.position, params.length), 'read');
+    return readStream(ent, buffer, params.bufOffset, params.length);
   }
 
   function readBuffersLater(fd, buffers, position) {
-    const device = waitingDevice(fd);
-    if (!device || buffers.length === 0) return readBuffers(fd, buffers, position);
+    const ent = waitingStream(fd, 'readable');
+    if (!ent || buffers.length === 0) return readBuffers(fd, buffers, position);
+    refuseSeek(ent, position, 'read');
     const whole = new Uint8Array(buffers.reduce((n, view) => n + view.byteLength, 0));
-    return readDevice(device, whole, 0, whole.length).then((bytesRead) => {
+    return readStream(ent, whole, 0, whole.length).then((bytesRead) => {
       let at = 0;
       for (const view of buffers) {
         const part = whole.subarray(at, Math.min(at + view.byteLength, bytesRead));
@@ -618,21 +664,41 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
   function readWholeLater(p, options, how) {
     const encoding = optEncoding(options);
     checkEncoding(encoding);
-    if (typeof p !== 'number') {
-      const target = abs(p);
-      return target.startsWith('/dev/') && isDevicePath(target) ? promises.readFile(p, options) : readWhole(p, options, how);
-    }
-    const device = waitingDevice(p);
-    if (!device) return readWhole(p, options, how);
+    const ent = typeof p === 'number' && waitingStream(p, 'readable');
+    if (!ent) return readWhole(p, options, { ...how, later: true });
     return (async () => {
-      const bytes = deviceBytes();
+      const bytes = streamBytes(ent);
       try {
-        while (bytes.add(await ctx.read(device.fd, DEVICE_CHUNK)));
+        while (bytes.add(await readFd(ent.device.fd, DEVICE_CHUNK)));
       } catch (err) {
         throw nodeFsError(err?.code || 'EIO', 'read', undefined, err);
       }
       return decodeRead(bytes.joined(), encoding, how?.strings);
     })();
+  }
+
+  async function writeStream(ent, bytes) {
+    try {
+      if (bytes.byteLength > 0) await ctx.write(ent.device.fd, bytes);
+      return bytes.byteLength;
+    } catch (err) {
+      throw nodeFsError(err?.code || 'EIO', 'write', undefined, err);
+    }
+  }
+
+  function writeLater(fd, data, offset, length, position) {
+    const ent = waitingStream(fd, 'writable');
+    if (!ent) return syncApi.writeSync(fd, data, offset, length, position);
+    const { bytes, filePosition } = parseWriteSyncArgs(data, offset, length, position);
+    refuseSeek(ent, filePosition, 'write');
+    return writeStream(ent, bytes);
+  }
+
+  function writeWhole(fd, bytes, how) {
+    if (how === LATER && waitingStream(fd, 'writable')) return writeLater(fd, bytes).then(() => {});
+    let off = 0;
+    do off += syncApi.writeSync(fd, bytes, off, bytes.byteLength - off);
+    while (off < bytes.byteLength);
   }
 
   const isPending = (result) => typeof result?.then === 'function';
@@ -646,7 +712,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
 
   /** The bytes from an fd's position to its end; the position moves there. */
   function readRestOf(ent, sized) {
-    if (ent.device) return readDeviceRest(ent.device);
+    if (ent.device) return readStreamRest(ent);
     if (ent.file) {
       const size = ent.file.size();
       sized?.(size, Math.max(0, size - ent.pos));
@@ -669,8 +735,8 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
    * (unlinked, or replaced: Linux's fstat then has nlink 0).
    */
   function statOfFd(ent) {
-    if (!ent.file) return syncFs.stat(ent.path);
     const was = ent.opened;
+    if (!was) return syncFs.stat(ent.path);
     let st = null;
     try {
       st = syncFs.stat(ent.path);
@@ -678,7 +744,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       st = null;
     }
     if (st && st.ino === was.ino && st.dev === was.dev) return st;
-    return { ...was, size: ent.file.size(), nlink: 0 };
+    return { ...was, size: ent.file ? ent.file.size() : 0, nlink: 0 };
   }
 
   /** Node's readSync position: null, -1 or -1n is the fd's own (null here); else a number. */
@@ -696,12 +762,21 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     throw ERR_INVALID_ARG_TYPE('position', ['integer', 'bigint'], position);
   }
 
-  /** writeFileSync / appendFileSync of a device: open, write, close, as Node's do. */
-  function writeThroughDescriptor(p, bytes, flag) {
+  /** writeFileSync / appendFileSync of a device or a FIFO: open, write, close, as Node's do. */
+  function writeThroughDescriptor(p, bytes, flag, how) {
+    if (how === LATER) return writeThroughLater(p, bytes, flag);
     const fd = syncApi.openSync(p, flag);
     try {
-      let off = 0;
-      while (off < bytes.byteLength) off += syncApi.writeSync(fd, bytes, off, bytes.byteLength - off);
+      writeWhole(fd, bytes);
+    } finally {
+      syncApi.closeSync(fd);
+    }
+  }
+
+  async function writeThroughLater(p, bytes, flag) {
+    const fd = await syncApi.openSync(p, flag, undefined, LATER);
+    try {
+      await writeWhole(fd, bytes, LATER);
     } finally {
       syncApi.closeSync(fd);
     }
@@ -1298,7 +1373,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     return null;
   }
 
-  function readWhole(p, options, { binding = false, strings = false } = {}) {
+  function readWhole(p, options, { binding = false, strings = false, later = false } = {}) {
     const encoding = optEncoding(options);
     checkEncoding(encoding);
     if (p === 0 || p === '0') return readStdinSync(encoding);
@@ -1320,7 +1395,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     const pathArg = p;
     // Node: /dev/stdin (and /dev/fd/0) read the process stdin stream.
     if (pathArg === '/dev/stdin' || pathArg === '/dev/fd/0') {
-      return readStdinSync(encoding);
+      return later ? readWholeLater(0, options, { strings }) : readStdinSync(encoding);
     }
     const target = abs(p);
     let st = null;
@@ -1334,6 +1409,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         e.syscall = 'read';
         throw e;
       }
+      if (later && !st.isFile) return promises.readFile(p, options);
       if (st.isFile) refuseOverIoMax(st.size, st.size, encoding, binding);
       return decodeRead(syncFs.readFile(target), encoding, strings);
     } catch (err) {
@@ -1346,7 +1422,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     readFileSync(p, options) {
       return readWhole(p, options, { binding: true, strings: true });
     },
-    writeFileSync(p, data, options) {
+    writeFileSync(p, data, options, how = null) {
       // Node's validateStringAfterArrayBufferView, before anything else.
       if (typeof data !== 'string' && !ArrayBuffer.isView(data)) {
         throw ERR_INVALID_ARG_TYPE('data', ['string', 'Buffer', 'TypedArray', 'DataView'], data);
@@ -1354,18 +1430,12 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       const bytes = encodeAs(data, optEncoding(options));
       const flag = optFlag(options, 'w');
       // A descriptor: write at its position (stdout/stderr included).
-      if (typeof p === 'number') {
-        syncApi.writeSync(p, bytes);
-        return;
-      }
+      if (typeof p === 'number') return writeWhole(p, bytes, how);
       // An append flag appends, its `x` (O_EXCL) included.
-      if (flag.includes('a')) {
-        syncApi.appendFileSync(p, bytes, { flag });
-        return;
-      }
+      if (flag.includes('a')) return syncApi.appendFileSync(p, bytes, { flag }, how);
       const pathArg = p;
       const target = abs(p);
-      if (isDevicePath(target)) return writeThroughDescriptor(p, bytes, flag);
+      if (streamAt(target)) return writeThroughDescriptor(p, bytes, flag, how);
       // Node's open: options.mode (default 0o666) for a file it creates.
       const askedMode = isPlainOptionsObject(options) ? parseFileMode(options.mode, 'mode', 0o666) : undefined;
       const existed = flag.includes('x') ? syncFs.exists(target) : true;
@@ -1410,7 +1480,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         throw nodeFsError(err?.code || 'EIO', 'open', pathArg, err);
       }
     },
-    appendFileSync(p, data, options) {
+    appendFileSync(p, data, options, how = null) {
       if (typeof data !== 'string' && !ArrayBuffer.isView(data)) {
         throw ERR_INVALID_ARG_TYPE('data', ['string', 'Buffer', 'TypedArray', 'DataView'], data);
       }
@@ -1418,18 +1488,12 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       // A flag other than append (Node allows any) writes as writeFileSync does.
       const flag = optFlag(options, 'a');
       if (!flag.includes('a')) {
-        syncApi.writeFileSync(p, next, { flag, ...(isPlainOptionsObject(options) && options.mode !== undefined ? { mode: options.mode } : {}) });
-        return;
+        return syncApi.writeFileSync(p, next, { flag, ...(isPlainOptionsObject(options) && options.mode !== undefined ? { mode: options.mode } : {}) }, how);
       }
-      if (typeof p === 'number') {
-        let off = 0;
-        do off += syncApi.writeSync(p, next, off, next.length - off);
-        while (off < next.length);
-        return;
-      }
+      if (typeof p === 'number') return writeWhole(p, next, how);
       const pathArg = p;
       const target = abs(p);
-      if (isDevicePath(target)) return writeThroughDescriptor(p, next, flag);
+      if (streamAt(target)) return writeThroughDescriptor(p, next, flag, how);
       // 'ax' / 'ax+': O_EXCL, as the open behind Node's appendFile has it.
       if (flag.includes('x') && syncFs.exists(target)) throw nodeFsError('EEXIST', 'open', pathArg);
       const askedMode = isPlainOptionsObject(options) ? parseFileMode(options.mode, 'mode', 0o666) : undefined;
@@ -1595,7 +1659,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         throw nodeFsError(err?.code || 'ENOENT', 'rename', from, err, to);
       }
     },
-    openSync(p, flags = 'r', mode) {
+    openSync(p, flags = 'r', mode, how = null) {
       const pathArg = p;
       // Node's order: the path, the flags, the mode, then the file system.
       validatePathType(p);
@@ -1605,28 +1669,6 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       }
       const fl = parseFlags(flags);
       const target = abs(p);
-      // A device (/dev/null, /dev/zero, /dev/urandom, /dev/stdout, /dev/fd/N, …):
-      // a kernel descriptor on it (slicc-kernel 1.69+), read and written as a
-      // stream, never whole.
-      const device = devicePathOf(target);
-      if (device) {
-        let file;
-        try {
-          file = ctx.sync.open(device, {
-            read: fl.readable || fl.raw === 'r',
-            write: fl.writable,
-            append: fl.append,
-            create: fl.create,
-            exclusive: fl.exclusive,
-            truncate: fl.truncate,
-          });
-        } catch (err) {
-          throw nodeFsError(err?.code || 'EIO', 'open', pathArg, err);
-        }
-        const fd = nextFd++;
-        fdTable.set(fd, { path: target, flags: fl.raw, pos: 0, readable: fl.readable || fl.raw === 'r', writable: fl.writable, device: file });
-        return fd;
-      }
       // O_NOFOLLOW: a link is ELOOP; O_DIRECTORY: anything but a directory is ENOTDIR.
       if (fl.nofollow) {
         let lst;
@@ -1636,6 +1678,14 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
           lst = undefined;
         }
         if (lst?.isSymbolicLink) throw nodeFsError('ELOOP', 'open', pathArg);
+      }
+      // A device (/dev/null, /dev/zero, /dev/urandom, /dev/stdout, /dev/fd/N, …)
+      // or a FIFO: a kernel descriptor on it (slicc-kernel 1.69+), read and
+      // written as a stream, never whole.
+      const stream = streamAt(target);
+      if (stream) {
+        if (fl.directory) throw nodeFsError('ENOTDIR', 'open', pathArg);
+        return openStream(stream, target, fl, pathArg, how);
       }
       const exists = syncFs.exists(target);
       if (fl.directory) {
@@ -1681,18 +1731,12 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         position
       );
       const filePosition = readPosition(rawPosition, len);
-      if (fd === 0) {
-        const data = readStdinSync(null);
-        const src = data instanceof Uint8Array ? data : encoder.encode(String(data));
-        const n = Math.min(len, src.length);
-        buffer.set(src.subarray(0, n), bufOffset);
-        return n;
-      }
-      const ent = fdTable.get(fd);
+      const ent = entryOf(fd);
       if (!ent || !ent.readable) throw nodeFsError('EBADF', 'read', undefined);
       if (ent.device) {
+        refuseSeek(ent, filePosition, 'read');
         try {
-          return takeChunk(ent.device.read(0, len), buffer, bufOffset, len);
+          return len > 0 ? takeChunk(ent.device.read(0, len), buffer, bufOffset, len) : 0;
         } catch (err) {
           throw nodeFsError(err?.code || 'EIO', 'read', undefined, err);
         }
@@ -1731,6 +1775,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       if (!ent || !ent.writable) throw nodeFsError('EBADF', 'write', undefined);
       const { bytes, filePosition } = parseWriteSyncArgs(data, offset, length, position);
       if (ent.device) {
+        refuseSeek(ent, filePosition, 'write');
         try {
           const n = ent.device.write(0, bytes);
           return typeof n === 'number' ? n : bytes.byteLength;
@@ -1760,6 +1805,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       len = Math.max(0, len);
       const ent = fdTable.get(fd);
       if (!ent) throw nodeFsError('EBADF', 'ftruncate', undefined);
+      if (ent.device) throw nodeFsError('EINVAL', 'ftruncate', undefined);
       try {
         const inPlace = writableFileOf(ent);
         if (inPlace) {
@@ -1887,6 +1933,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         return;
       }
       const target = abs(p);
+      if (streamAt(target)?.fifo) throw nodeFsError('EINVAL', 'ftruncate', undefined);
       let cur;
       try {
         cur = syncFs.readFile(target);
@@ -1994,14 +2041,14 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     }
     return total;
   }
-  function writeBuffers(fd, buffers, position) {
+  function writeBuffers(fd, buffers, position, write = syncApi.writeSync) {
     const bytes = new Uint8Array(buffers.reduce((n, b) => n + b.byteLength, 0));
     let at = 0;
     for (const view of buffers) {
       bytes.set(bytesOf(view), at);
       at += view.byteLength;
     }
-    return syncApi.writeSync(fd, bytes, 0, bytes.length, position);
+    return write(fd, bytes, 0, bytes.length, position);
   }
   function vectored(name, run, empty) {
     const fn = {
@@ -2176,8 +2223,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       if (fileHandles.has(p)) return p.writeFile(data, options);
       let result;
       try {
-        syncApi.writeFileSync(p, data, options);
-        result = Promise.resolve();
+        result = Promise.resolve(syncApi.writeFileSync(p, data, options, LATER));
       } catch (err) {
         result = Promise.reject(err);
       }
@@ -2187,8 +2233,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       if (fileHandles.has(p)) return p.appendFile(data, options);
       let result;
       try {
-        syncApi.appendFileSync(p, data, options);
-        result = Promise.resolve();
+        result = Promise.resolve(syncApi.appendFileSync(p, data, options, LATER));
       } catch (err) {
         result = Promise.reject(err);
       }
@@ -2333,14 +2378,19 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       );
     },
     open(p, flags = 'r', mode) {
-      return track((async () => createFileHandle(syncApi.openSync(p, flags, mode)))());
+      return track(
+        (async () => {
+          const fd = syncApi.openSync(p, flags, mode, LATER);
+          return createFileHandle(isPending(fd) ? await fd : fd);
+        })()
+      );
     },
   };
 
   function createFileHandle(fd) {
     let closed = false;
     const ensureOpen = (syscall) => {
-      if (closed || !fdTable.has(fd)) {
+      if (closed || !entryOf(fd)) {
         // Node's fsCall on a closed FileHandle.
         const err = new Error('file closed');
         err.code = 'EBADF';
@@ -2398,21 +2448,21 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       async writev(buffers, position) {
         ensureOpen('writev');
         validateBufferArray(buffers);
-        const bytesWritten = buffers.length === 0 ? 0 : writeBuffers(fd, buffers, typeof position === 'number' ? position : null);
+        const bytesWritten = buffers.length === 0 ? 0 : await writeBuffers(fd, buffers, typeof position === 'number' ? position : null, writeLater);
         return { __proto__: null, bytesWritten, buffers };
       },
       async write(data, offset, length, position) {
         ensureOpen('write');
-        const bytesWritten = syncApi.writeSync(fd, data, offset, length, position);
+        const bytesWritten = await writeLater(fd, data, offset, length, position);
         return { bytesWritten, buffer: data };
       },
       async writeFile(data, options) {
         ensureOpen('writeFile');
-        syncApi.writeFileSync(fd, data, options);
+        await syncApi.writeFileSync(fd, data, options, LATER);
       },
       async appendFile(data, options) {
         ensureOpen('appendFile');
-        syncApi.writeFileSync(fd, data, options);
+        await syncApi.writeFileSync(fd, data, options, LATER);
       },
       async stat(options) {
         ensureOpen('stat');
@@ -2463,13 +2513,109 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     return handle;
   }
 
-  function openStreamFd(p, flags, options, onOpen, onError) {
-    try {
-      const fileFd = options?.fd != null ? options.fd : syncApi.openSync(p, flags, options?.mode);
-      onOpen(fileFd);
-    } catch (err) {
-      onError(err);
-    }
+  function streamFile(p, flags, options) {
+    // autoClose: the descriptor closes as the stream is destroyed (after end/finish,
+    // or by destroy()), and fd is null again (Node).
+    const autoClose = options?.autoClose !== false;
+    const given = options?.fd != null;
+    let fd = options?.fd;
+    let opened = given;
+    let busy = false;
+    let waiting = null;
+    let onIdle = null;
+    let stream;
+
+    const wait = (pending, onValue, onError) => {
+      busy = true;
+      const settled = (next) => (value) => {
+        busy = false;
+        next(value);
+        onIdle?.();
+      };
+      whenSettled(pending, settled(onValue), settled(onError));
+    };
+    const openedAs = (fileFd) => {
+      fd = fileFd;
+      opened = true;
+      stream.emit('open', fd);
+      stream.emit('ready');
+    };
+    const withFd = (use, fail) => {
+      const run = () => {
+        try {
+          use(fd);
+        } catch (err) {
+          fail(err);
+        }
+      };
+      if (opened) {
+        run();
+        return;
+      }
+      waiting = { run, fail };
+      if (busy) return;
+      let got;
+      try {
+        got = syncApi.openSync(p, flags, options?.mode, LATER);
+      } catch (err) {
+        fail(err);
+        return;
+      }
+      const ready = (fileFd) => {
+        openedAs(fileFd);
+        if (!stream.destroyed) waiting.run();
+      };
+      if (isPending(got)) wait(got, ready, (err) => waiting.fail(err));
+      else ready(got);
+    };
+    const closeFd = () => {
+      if (!autoClose || !(fd > 2)) return null;
+      const f = fd;
+      fd = null;
+      try {
+        syncApi.closeSync(f);
+      } catch (err) {
+        return err;
+      }
+      return null;
+    };
+
+    return {
+      wait,
+      withFd,
+      finish(cb) {
+        if (opened) {
+          cb();
+          return;
+        }
+        queueMicrotask(() => {
+          if (!stream.destroyed) withFd(() => cb(), cb);
+        });
+      },
+      destroy(err, cb) {
+        const finish = () => cb(closeFd() || err);
+        if (busy) onIdle = finish;
+        else finish();
+      },
+      attach(s) {
+        stream = s;
+        if (!given) stream.path = p;
+        // Node's: the descriptor once open (null before), and pending until then.
+        Object.defineProperty(stream, 'fd', {
+          get: () => fd ?? null,
+          set: (v) => {
+            fd = v;
+          },
+          enumerable: true,
+          configurable: true,
+        });
+        Object.defineProperty(stream, 'pending', { get: () => fd == null, enumerable: false, configurable: true });
+        queueMicrotask(() => {
+          if (given) openedAs(fd);
+          else if (!opened && !busy && !stream.destroyed) withFd(() => {}, (err) => stream.destroy(err));
+        });
+      },
+    };
   }
 
   function createReadStream(p, options = {}) {
@@ -2481,122 +2627,43 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     const { Readable } = stream;
     const encoding = typeof options === 'string' ? options : options?.encoding;
     const highWaterMark = options?.highWaterMark ?? 64 * 1024;
-    let fd = options?.fd;
-    let autoClose = options?.autoClose !== false;
     let pos = options?.start;
     const end = options?.end;
-    let opened = fd != null;
-    let openEmitted = opened;
-
-    // autoClose: the descriptor closes as the stream is destroyed (after end/finish,
-    // or by destroy()), and fd is null again (Node).
-    const closeFd = () => {
-      if (autoClose && fd != null && fd !== 0) {
-        const f = fd;
-        fd = null;
-        syncApi.closeSync(f);
+    const file = streamFile(p, options?.flags ?? 'r', options);
+    const readFrom = (fd, size) => {
+      const toRead = end != null ? Math.min(size, end - (pos ?? r.bytesRead) + 1) : size;
+      if (toRead <= 0) {
+        r.push(null);
+        return;
       }
-    };
-    let reading = false;
-    let afterRead = null;
-    const readDone = (next) => (value) => {
-      reading = false;
-      if (afterRead) afterRead();
-      else next(value);
+      const buf = Buffer.alloc(toRead);
+      const arrived = (n) => {
+        if (r.destroyed) return;
+        r.bytesRead += n;
+        if (n === 0) {
+          r.push(null);
+          return;
+        }
+        if (pos !== undefined) pos += n;
+        const chunk = buf.subarray(0, n);
+        r.push(chunk);
+      };
+      const n = readLater(fd, buf, 0, toRead, pos ?? null);
+      if (isPending(n)) file.wait(n, arrived, (err) => r.destroy(err));
+      else arrived(n);
     };
     const r = new Readable({
       highWaterMark,
-      destroy(err, cb) {
-        const finish = () => {
-          let closing = null;
-          try {
-            closeFd();
-          } catch (closeErr) {
-            closing = closeErr;
-          }
-          cb(closing || err);
-        };
-        if (reading) afterRead = finish;
-        else finish();
-      },
+      destroy: file.destroy,
       read(size) {
-        try {
-          if (!opened) {
-            fd = syncApi.openSync(p, options?.flags ?? 'r');
-            opened = true;
-            if (!openEmitted) {
-              openEmitted = true;
-              r.emit('open', fd);
-              r.emit('ready');
-            }
-          }
-          const toRead = end != null ? Math.min(size, end - (pos ?? r.bytesRead) + 1) : size;
-          if (toRead <= 0) {
-            this.push(null);
-            return;
-          }
-          const buf = Buffer.alloc(toRead);
-          const arrived = (n) => {
-            r.bytesRead += n;
-            if (n === 0) {
-              this.push(null);
-              return;
-            }
-            if (pos !== undefined) pos += n;
-            const chunk = buf.subarray(0, n);
-            this.push(chunk);
-          };
-          const n = readLater(fd, buf, 0, toRead, pos ?? null);
-          if (isPending(n)) {
-            reading = true;
-            whenSettled(
-              n,
-              readDone(arrived),
-              readDone((err) => this.destroy(err))
-            );
-            return;
-          }
-          arrived(n);
-        } catch (err) {
-          this.destroy(err);
-        }
+        file.withFd((fd) => readFrom(fd, size), (err) => r.destroy(err));
       },
     });
-    if (options?.fd == null) r.path = p;
     // Node's ReadStream: an encoding is the stream's (strings, a character never split).
     if (encoding) r.setEncoding(encoding);
-    Object.defineProperty(r, 'fd', {
-      get: () => fd ?? null,
-      set: (v) => {
-        fd = v;
-      },
-      enumerable: true,
-      configurable: true,
-    });
-    Object.defineProperty(r, 'pending', { get: () => fd == null, enumerable: false, configurable: true });
     r.bytesRead = 0;
     Object.defineProperty(r, FS_READ_STREAM, { value: true });
-
-    if (!openEmitted) {
-      queueMicrotask(() => {
-        if (openEmitted || r.destroyed) return;
-        openStreamFd(p, options?.flags ?? 'r', options, (fileFd) => {
-          if (r.destroyed) return;
-          fd = fileFd;
-          opened = true;
-          openEmitted = true;
-          r.emit('open', fd);
-          r.emit('ready');
-        }, (err) => {
-          r.destroy(err);
-        });
-      });
-    } else {
-      queueMicrotask(() => {
-        r.emit('open', fd);
-        r.emit('ready');
-      });
-    }
+    file.attach(r);
     return r;
   }
 
@@ -2607,90 +2674,28 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     if (!stream) throw new Error('fs.createWriteStream: stream not available');
     const { Writable } = stream;
     const highWaterMark = options?.highWaterMark ?? 64 * 1024;
-    let fd = options?.fd;
-    let autoClose = options?.autoClose !== false;
-    let opened = fd != null;
-    let openEmitted = opened;
-    const flags = options?.flags ?? 'w';
-
-    // autoClose: the descriptor closes as the stream is destroyed (after end/finish,
-    // or by destroy()), and fd is null again (Node).
-    const closeFd = () => {
-      if (autoClose && fd != null && fd !== 0 && fd !== 1 && fd !== 2) {
-        const f = fd;
-        fd = null;
-        syncApi.closeSync(f);
-      }
-    };
+    const file = streamFile(p, options?.flags ?? 'w', options);
     const w = new Writable({
       highWaterMark,
-      destroy(err, cb) {
-        let closing = null;
-        try {
-          closeFd();
-        } catch (closeErr) {
-          closing = closeErr;
-        }
-        cb(closing || err);
-      },
+      destroy: file.destroy,
       write(chunk, enc, cb) {
-        try {
-          if (!opened) {
-            fd = syncApi.openSync(p, flags, options?.mode);
-            opened = true;
-            if (!openEmitted) {
-              openEmitted = true;
-              w.emit('open', fd);
-              w.emit('ready');
-            }
-          }
-          const n = syncApi.writeSync(fd, chunk);
+        const wrote = (n) => {
           w.bytesWritten += n;
           cb();
-        } catch (err) {
-          cb(err);
-        }
+        };
+        file.withFd((fd) => {
+          const n = writeLater(fd, chunk);
+          if (isPending(n)) file.wait(n, wrote, cb);
+          else wrote(n);
+        }, cb);
       },
-      final(cb) {
-        cb();
-      },
+      final: file.finish,
     });
     // Node's WriteStream: strings are written in its encoding.
     if (options?.encoding) w.setDefaultEncoding(options.encoding);
-    if (options?.fd == null) w.path = p;
     w.bytesWritten = 0;
-    // Node's: the descriptor once open (null before), and pending until then.
-    Object.defineProperty(w, 'fd', {
-      get: () => fd ?? null,
-      set: (v) => {
-        fd = v;
-      },
-      enumerable: true,
-      configurable: true,
-    });
-    Object.defineProperty(w, 'pending', { get: () => fd == null, enumerable: false, configurable: true });
     Object.defineProperty(w, FS_WRITE_STREAM, { value: true });
-
-    if (!openEmitted) {
-      queueMicrotask(() => {
-        if (openEmitted || w.destroyed) return;
-        openStreamFd(p, flags, options, (fileFd) => {
-          if (w.destroyed) return;
-          fd = fileFd;
-          opened = true;
-          openEmitted = true;
-          w.emit('open', fd);
-          w.emit('ready');
-        }, (err) => {
-          w.destroy(err);
-        });
-      });
-    } else {
-      queueMicrotask(() => {
-        w.emit('open', fd);
-        w.emit('ready');
-      });
-    }
+    file.attach(w);
     return w;
   }
 
@@ -2748,7 +2753,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
           while (bytes?.length && off < bytes.length) off += ent.device.write(0, bytes.subarray(off)) || bytes.length - off;
         },
         readRest() {
-          return readDeviceRest(ent.device);
+          return readStreamRest(ent);
         },
       };
     }
@@ -2773,9 +2778,9 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     createReadStream,
     createWriteStream,
     readFile: callbackify((p, options) => readWholeLater(p, options, { strings: true })),
-    writeFile: callbackify(syncApi.writeFileSync, { minArgsBeforeCb: 2 }),
-    appendFile: callbackify(syncApi.appendFileSync, { minArgsBeforeCb: 2 }),
-    open: callbackify(syncApi.openSync),
+    writeFile: callbackify((p, data, options) => syncApi.writeFileSync(p, data, options, LATER), { minArgsBeforeCb: 2 }),
+    appendFile: callbackify((p, data, options) => syncApi.appendFileSync(p, data, options, LATER), { minArgsBeforeCb: 2 }),
+    open: callbackify((p, flags, mode) => syncApi.openSync(p, flags, mode, LATER)),
     close: callbackify(syncApi.closeSync),
     read(fd, buffer, offset, length, position, callback) {
       validatedFd(fd);
@@ -2801,7 +2806,11 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       const cb = requireCallback(parsed.callback);
       queueMicrotask(() => {
         try {
-          const written = syncApi.writeSync(fd, data, ...parsed.syncArgs);
+          const written = writeLater(fd, data, ...parsed.syncArgs);
+          if (isPending(written)) {
+            whenSettled(written, (n) => cb(null, n, data), cb);
+            return;
+          }
           cb(null, written, data);
         } catch (err) {
           cb(err);
@@ -2891,7 +2900,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     lchmod: undefined,
     lchmodSync: undefined,
     readv: vectored('readv', readBuffersLater, false),
-    writev: vectored('writev', writeBuffers, true),
+    writev: vectored('writev', (fd, buffers, position) => writeBuffers(fd, buffers, position, writeLater), true),
     symlink: callbackify(syncApi.symlinkSync, { minArgsBeforeCb: 2 }),
     readlink: callbackify(syncApi.readlinkSync),
     Stats,

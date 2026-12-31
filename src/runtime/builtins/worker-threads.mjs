@@ -109,6 +109,7 @@ export function workerContext(ctx, data) {
     sync: { value: sync },
     write: { value: async (fd, chunk) => (fd === 1 || fd === 2 ? out(fd, chunk) : ctx.write(fd, chunk)) },
     read: { value: (fd, max) => (fd === 0 ? readStdin() : ctx.read(fd, max)) },
+    readFd: { value: (fd, max) => ctx.read(fd, max) },
     isatty: { value: async (fd) => (fd <= 2 ? false : ctx.isatty(fd)) },
     fdStatus: { value: async (fd) => (fd <= 2 ? pipe : ctx.fdStatus(fd)) },
     stdin: {
