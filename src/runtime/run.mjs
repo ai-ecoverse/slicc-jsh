@@ -38,6 +38,7 @@ import { shadowsGlobal, undoHostArrow } from './builtins/vm.mjs';
 import { createRemotePorts, mailboxSerdes } from './web/remote-ports.mjs';
 import { installMessageEvent } from './web/message-event.mjs';
 import { installWebStreamEnds } from './web/stream-ends.mjs';
+import { trackWebCodecs } from './web/webcodecs.mjs';
 
 // The platform's MessageChannel, before the program's own (jsh's) takes the
 // global: worker_threads' ports between threads are its ports.
@@ -100,7 +101,7 @@ function installJshGlobals(bindings) {
 
 /**
  * Platform promises that settle on work outside JS (WebCrypto, WebAssembly
- * compilation, WebGPU) keep the program alive while pending, as Node's thread-pool
+ * compilation, WebGPU, WebCodecs) keep the program alive while pending, as Node's thread-pool
  * requests do. Returns the undo.
  */
 function trackPlatformAsync(handles) {
@@ -149,6 +150,7 @@ function trackPlatformAsync(handles) {
     wrap(globalThis.GPUDevice?.prototype, ['createComputePipelineAsync', 'createRenderPipelineAsync', 'popErrorScope']);
     wrap(globalThis.GPUShaderModule?.prototype, ['getCompilationInfo']);
   }
+  trackWebCodecs(handles, { wrap, undo });
   // CompressionStream / DecompressionStream: the platform's (de)compression
   // runs off the program's thread (Node's zlib on the threadpool), and
   // nothing the program holds keeps the loop alive while it does: a pipe
