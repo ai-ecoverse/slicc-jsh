@@ -55,6 +55,7 @@ export async function withJsh(options = {}) {
   const kernel = await createNodeKernel({
     ...(network || options.uplink ? { network: { ...network, ...(options.uplink ? { uplink: options.uplink } : {}) } } : {}),
     ...(options.sealed ? { sealed: options.sealed } : {}),
+    ...(options.requests ? { requests: options.requests } : {}),
     ...(options.compileCache ? { compileCache: options.compileCache } : {}),
     ...(options.root ? { root: options.root } : {}),
     ...(options.worker ? { worker: options.worker } : {}),

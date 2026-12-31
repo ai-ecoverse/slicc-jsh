@@ -66,6 +66,9 @@ function validateId(id, name) {
   validateInteger(id, name, -1, 4294967295);
 }
 
+const DEVICE_CHUNK = 64 * 1024;
+const DEVICE_READ_MAX = 64 * 1024 * 1024;
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const pathString = (p) => (p instanceof Uint8Array ? decoder.decode(p) : p);
@@ -537,14 +540,113 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
   function readHeld(file, pos, buffer, at, len) {
     const fits = buffer instanceof Uint8Array && Number.isInteger(at) && at >= 0 && at + len <= buffer.length;
     if (fits && typeof file.readInto === 'function') return file.readInto(pos, buffer, at, len);
-    const chunk = file.read(pos, len);
-    const n = Math.min(len, chunk.length);
+    return takeChunk(file.read(pos, len), buffer, at, len);
+  }
+
+  function takeChunk(chunk, buffer, at, len) {
+    const n = Math.min(len, chunk?.length ?? 0);
     if (n) buffer.set(chunk.subarray(0, n), at);
     return n;
   }
 
+  function deviceBytes() {
+    const chunks = [];
+    let total = 0;
+    return {
+      add(chunk) {
+        if (!chunk?.length) return false;
+        chunks.push(chunk);
+        total += chunk.length;
+        if (total > DEVICE_READ_MAX) throw nodeFsError('EFBIG', 'read', undefined);
+        return true;
+      },
+      joined() {
+        const out = new Uint8Array(total);
+        let at = 0;
+        for (const chunk of chunks) {
+          out.set(chunk, at);
+          at += chunk.length;
+        }
+        return out;
+      },
+    };
+  }
+
+  function readDeviceRest(device) {
+    const bytes = deviceBytes();
+    while (bytes.add(device.read(0, DEVICE_CHUNK)));
+    return bytes.joined();
+  }
+
+  function waitingDevice(fd) {
+    const ent = fdTable.get(fd);
+    return ent?.device && ent.readable && typeof ctx.read === 'function' ? ent.device : null;
+  }
+
+  async function readDevice(device, buffer, at, len) {
+    if (len === 0) return 0;
+    try {
+      return takeChunk(await ctx.read(device.fd, len), buffer, at, len);
+    } catch (err) {
+      throw nodeFsError(err?.code || 'EIO', 'read', undefined, err);
+    }
+  }
+
+  function readLater(fd, buffer, offset, length, position) {
+    const device = waitingDevice(fd);
+    if (!device) return syncApi.readSync(fd, buffer, offset, length, position);
+    const params = parseReadSyncArgs(buffer, offset, length, position);
+    readPosition(params.position, params.length);
+    return readDevice(device, buffer, params.bufOffset, params.length);
+  }
+
+  function readBuffersLater(fd, buffers, position) {
+    const device = waitingDevice(fd);
+    if (!device || buffers.length === 0) return readBuffers(fd, buffers, position);
+    const whole = new Uint8Array(buffers.reduce((n, view) => n + view.byteLength, 0));
+    return readDevice(device, whole, 0, whole.length).then((bytesRead) => {
+      let at = 0;
+      for (const view of buffers) {
+        const part = whole.subarray(at, Math.min(at + view.byteLength, bytesRead));
+        bytesOf(view).set(part);
+        at += part.length;
+      }
+      return bytesRead;
+    });
+  }
+
+  function readWholeLater(p, options, how) {
+    const encoding = optEncoding(options);
+    checkEncoding(encoding);
+    if (typeof p !== 'number') {
+      const target = abs(p);
+      return target.startsWith('/dev/') && isDevicePath(target) ? promises.readFile(p, options) : readWhole(p, options, how);
+    }
+    const device = waitingDevice(p);
+    if (!device) return readWhole(p, options, how);
+    return (async () => {
+      const bytes = deviceBytes();
+      try {
+        while (bytes.add(await ctx.read(device.fd, DEVICE_CHUNK)));
+      } catch (err) {
+        throw nodeFsError(err?.code || 'EIO', 'read', undefined, err);
+      }
+      return decodeRead(bytes.joined(), encoding, how?.strings);
+    })();
+  }
+
+  const isPending = (result) => typeof result?.then === 'function';
+
+  function whenSettled(pending, onValue, onError) {
+    track(pending).then(
+      (value) => queueMicrotask(() => onValue(value)),
+      (err) => queueMicrotask(() => onError(err))
+    );
+  }
+
   /** The bytes from an fd's position to its end; the position moves there. */
   function readRestOf(ent, sized) {
+    if (ent.device) return readDeviceRest(ent.device);
     if (ent.file) {
       const size = ent.file.size();
       sized?.(size, Math.max(0, size - ent.pos));
@@ -1590,10 +1692,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       if (!ent || !ent.readable) throw nodeFsError('EBADF', 'read', undefined);
       if (ent.device) {
         try {
-          const chunk = ent.device.read(0, len);
-          const n = Math.min(len, chunk?.length ?? 0);
-          if (n) buffer.set(chunk.subarray(0, n), bufOffset);
-          return n;
+          return takeChunk(ent.device.read(0, len), buffer, bufOffset, len);
         } catch (err) {
           throw nodeFsError(err?.code || 'EIO', 'read', undefined, err);
         }
@@ -1921,6 +2020,14 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
             error = err;
           }
         }
+        if (isPending(result)) {
+          whenSettled(
+            result,
+            (n) => cb(null, n, buffers),
+            (err) => cb(err, 0, buffers)
+          );
+          return;
+        }
         queueMicrotask(() => cb(error, result, buffers));
       },
     }[name];
@@ -2025,6 +2132,14 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       requireCallback(cb);
       try {
         const result = fn(...syncArgs);
+        if (isPending(result)) {
+          whenSettled(
+            result,
+            (value) => makeCallback(process, null, cb, undefined, [null, value]),
+            (err) => makeCallback(process, null, cb, undefined, [err])
+          );
+          return;
+        }
         queueMicrotask(() => makeCallback(process, null, cb, undefined, [null, result]));
       } catch (err) {
         if (isArgError(err)) throw err;
@@ -2234,27 +2349,50 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       }
     };
 
+    let inFlight = 0;
+    let onIdle = null;
+    let closing = null;
+    const closeWhenIdle = async () => {
+      if (inFlight > 0) {
+        await new Promise((resolve) => {
+          onIdle = resolve;
+        });
+      }
+      closed = true;
+      syncApi.closeSync(fd);
+    };
+    const settled = () => {
+      inFlight -= 1;
+      if (inFlight === 0) onIdle?.();
+    };
+    const inUse = (method) => (...args) => {
+      inFlight += 1;
+      const result = method(...args);
+      result.then(settled, settled);
+      return result;
+    };
+
     const handle = {
       fd,
       async read(buffer, offset, length, position) {
         ensureOpen('read');
         if (!ArrayBuffer.isView(buffer)) {
           const params = readParams(buffer);
-          const bytesRead = syncApi.readSync(fd, params.buffer, params.bufOffset, params.length, params.position);
+          const bytesRead = await readLater(fd, params.buffer, params.bufOffset, params.length, params.position);
           return { bytesRead, buffer: params.buffer };
         }
         if (isPlainOptionsObject(offset)) {
           const opts = offset;
-          const bytesRead = syncApi.readSync(fd, buffer, opts);
+          const bytesRead = await readLater(fd, buffer, opts);
           return { bytesRead, buffer };
         }
-        const bytesRead = syncApi.readSync(fd, buffer, offset, length, position);
+        const bytesRead = await readLater(fd, buffer, offset, length, position);
         return { bytesRead, buffer };
       },
       async readv(buffers, position) {
         ensureOpen('readv');
         validateBufferArray(buffers);
-        const bytesRead = readBuffers(fd, buffers, typeof position === 'number' ? position : null);
+        const bytesRead = await readBuffersLater(fd, buffers, typeof position === 'number' ? position : null);
         return { __proto__: null, bytesRead, buffers };
       },
       async writev(buffers, position) {
@@ -2286,7 +2424,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       },
       async readFile(options) {
         ensureOpen('readFile');
-        return readWhole(fd, options);
+        return readWholeLater(fd, options);
       },
       async sync() {
         ensureOpen('fsync');
@@ -2310,16 +2448,16 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       },
       async close() {
         ensureOpen('close');
-        closed = true;
-        syncApi.closeSync(fd);
+        await (closing ??= closeWhenIdle());
       },
       async [Symbol.asyncDispose ?? Symbol.for('nodejs.asyncDispose')]() {
         if (!closed) await handle.close();
       },
     };
     for (const name of Object.keys(handle)) {
-      const method = handle[name];
-      if (typeof method === 'function') handle[name] = { [name]: (...args) => track(method(...args)) }[name];
+      if (typeof handle[name] !== 'function') continue;
+      const method = name === 'close' ? handle.close : inUse(handle[name]);
+      handle[name] = { [name]: (...args) => track(method(...args)) }[name];
     }
     fileHandles.add(handle);
     return handle;
@@ -2359,16 +2497,27 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         syncApi.closeSync(f);
       }
     };
+    let reading = false;
+    let afterRead = null;
+    const readDone = (next) => (value) => {
+      reading = false;
+      if (afterRead) afterRead();
+      else next(value);
+    };
     const r = new Readable({
       highWaterMark,
       destroy(err, cb) {
-        let closing = null;
-        try {
-          closeFd();
-        } catch (closeErr) {
-          closing = closeErr;
-        }
-        cb(closing || err);
+        const finish = () => {
+          let closing = null;
+          try {
+            closeFd();
+          } catch (closeErr) {
+            closing = closeErr;
+          }
+          cb(closing || err);
+        };
+        if (reading) afterRead = finish;
+        else finish();
       },
       read(size) {
         try {
@@ -2387,15 +2536,27 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
             return;
           }
           const buf = Buffer.alloc(toRead);
-          const n = syncApi.readSync(fd, buf, 0, toRead, pos ?? null);
-          r.bytesRead += n;
-          if (n === 0) {
-            this.push(null);
+          const arrived = (n) => {
+            r.bytesRead += n;
+            if (n === 0) {
+              this.push(null);
+              return;
+            }
+            if (pos !== undefined) pos += n;
+            const chunk = buf.subarray(0, n);
+            this.push(chunk);
+          };
+          const n = readLater(fd, buf, 0, toRead, pos ?? null);
+          if (isPending(n)) {
+            reading = true;
+            whenSettled(
+              n,
+              readDone(arrived),
+              readDone((err) => this.destroy(err))
+            );
             return;
           }
-          if (pos !== undefined) pos += n;
-          const chunk = buf.subarray(0, n);
-          this.push(chunk);
+          arrived(n);
         } catch (err) {
           this.destroy(err);
         }
@@ -2587,22 +2748,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
           while (bytes?.length && off < bytes.length) off += ent.device.write(0, bytes.subarray(off)) || bytes.length - off;
         },
         readRest() {
-          const chunks = [];
-          let total = 0;
-          for (;;) {
-            const chunk = ent.device.read(0, 64 * 1024);
-            if (!chunk?.length) break;
-            chunks.push(chunk);
-            total += chunk.length;
-            if (total > 64 * 1024 * 1024) throw nodeFsError('EFBIG', 'read', undefined);
-          }
-          const out = new Uint8Array(total);
-          let at = 0;
-          for (const c of chunks) {
-            out.set(c, at);
-            at += c.length;
-          }
-          return out;
+          return readDeviceRest(ent.device);
         },
       };
     }
@@ -2626,7 +2772,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     WriteStream,
     createReadStream,
     createWriteStream,
-    readFile: callbackify((p, options) => readWhole(p, options, { strings: true })),
+    readFile: callbackify((p, options) => readWholeLater(p, options, { strings: true })),
     writeFile: callbackify(syncApi.writeFileSync, { minArgsBeforeCb: 2 }),
     appendFile: callbackify(syncApi.appendFileSync, { minArgsBeforeCb: 2 }),
     open: callbackify(syncApi.openSync),
@@ -2638,13 +2784,11 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       const target = parsed.buffer ?? buffer;
       queueMicrotask(() => {
         try {
-          const bytesRead = syncApi.readSync(
-            fd,
-            target,
-            parsed.bufOffset,
-            parsed.length,
-            parsed.position
-          );
+          const bytesRead = readLater(fd, target, parsed.bufOffset, parsed.length, parsed.position);
+          if (isPending(bytesRead)) {
+            whenSettled(bytesRead, (n) => cb(null, n, target), cb);
+            return;
+          }
           cb(null, bytesRead, target);
         } catch (err) {
           cb(err);
@@ -2746,7 +2890,7 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     _toUnixTimestamp: toUnixTimestamp,
     lchmod: undefined,
     lchmodSync: undefined,
-    readv: vectored('readv', readBuffers, false),
+    readv: vectored('readv', readBuffersLater, false),
     writev: vectored('writev', writeBuffers, true),
     symlink: callbackify(syncApi.symlinkSync, { minArgsBeforeCb: 2 }),
     readlink: callbackify(syncApi.readlinkSync),
