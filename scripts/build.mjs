@@ -11,7 +11,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { packagesFromMetafiles, renderNotice } from './generate-notice.mjs';
@@ -211,7 +211,7 @@ const nodeLib = await shieldedBuild(esbuild, {
             return { path: join(root, 'node_modules/acorn-walk/dist/walk.js') };
           }
           // What a bundled npm package requires (minimatch's brace expansion).
-          if (args.importer.includes('/node_modules/')) return undefined;
+          if (isAbsolute(args.path) || /[\\/]node_modules[\\/]/.test(args.importer)) return undefined;
           const file = join(nodeLibRoot, `${args.path}.js`);
           if (existsSync(file)) return { path: file };
           return { path: args.path, external: true };
@@ -496,7 +496,7 @@ writeVendorEmbedded(false);
 
 // Metafiles ship in dist/: no build machine's absolute paths in them.
 function writeMeta(name, metafile) {
-  writeFileSync(join(dist, name), JSON.stringify(metafile).split(`${root}/`).join(''));
+  writeFileSync(join(dist, name), JSON.stringify(metafile).split(`${root.replaceAll('\\', '/')}/`).join(''));
 }
 writeMeta('meta-main.json', main.metafile);
 writeMeta('meta-stream.json', stream.metafile);
