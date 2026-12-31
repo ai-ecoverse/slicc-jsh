@@ -27,6 +27,7 @@ jobs:
     with:
       node-version: '26.12.1'
       test-glob: test/integration/*.test.mjs
+      windows-test: npm run test:windows
       shards: 4
       timeout-minutes: 30
       review-timeout-minutes: 90
@@ -34,13 +35,13 @@ jobs:
       review-prompt: |
         SLICC-JSH
 
-        This repository is slicc-jsh (`@ai-ecoverse/slicc-jsh`): the Node.js 22-compatible `node` command and the `jsh` command for slicc-kernel (abi js), which seven (seven.sliccy.ai) runs in the browser, plus the host `jsh` CLI (`dist/host/jsh.mjs`) and `install.sh`. The README and docs/compatibility.md are the contract: read the sections the change touches first. `git diff origin/main...HEAD`, or `$RUNNER_TEMP/review/context/pr.diff`, is the change.
+        This repository is slicc-jsh (`@ai-ecoverse/slicc-jsh`): the Node.js 22-compatible `node` command and the `jsh` command for slicc-kernel (abi js), which seven (seven.sliccy.ai) runs in the browser, plus the host `jsh` CLI (`dist/host/jsh.mjs`), `install.sh` and, for Windows, `install.ps1`. The README and docs/compatibility.md are the contract: read the sections the change touches first. `git diff origin/main...HEAD`, or `$RUNNER_TEMP/review/context/pr.diff`, is the change.
 
         There is no certification after you: once this pull request passes the merge queue, semantic-release publishes it to npm from `main`, and seven and slicc-bios pick that release up. Review it as the last check before it ships.
 
         Look for real defects, in this order:
         1. Node compatibility: the behaviour must match Node 22.22.0 (errors and their codes, event and callback order, exit codes, signals, stdio, `child_process`, `fs`, `net`, `http`, ESM and CJS loading), or be a gap the README and docs/compatibility.md name. A change that moves output away from Node is a regression even when a test was edited to match.
-        2. Security: under the kernel's `users: enforce`, a program never reads, writes, chmods, removes or spawns what Linux would refuse it, never gets credentials it shouldn't, and secrets (sealed values, TLS keys, passphrases) never reach a program, an error or the console. `install.sh` verifies what it downloads and never writes outside `JSH_HOME`, `JSH_BIN_DIR` and the rc line it asks about.
+        2. Security: under the kernel's `users: enforce`, a program never reads, writes, chmods, removes or spawns what Linux would refuse it, never gets credentials it shouldn't, and secrets (sealed values, TLS keys, passphrases) never reach a program, an error or the console. `install.sh` and `install.ps1` verify what they download and never write outside `JSH_HOME`, `JSH_BIN_DIR` and the rc line or user `PATH` entry they ask about.
         3. Data loss or corruption: writes, renames and removes in the kernel's file system, and what the host `jsh` does on the user's machine.
         4. Compatibility for consumers: `slicc.commands` and `slicc.binfmt` in `package.json`, `engines.slicc-kernel`, `files` shipping everything the entries load, `NOTICE` naming every bundled package, and the host `jsh` on Node 22 and later.
         5. Tests: every behaviour change has a golden in `test/golden/fixtures/` (recorded on host Node 22.22.0 with `npm run golden:record`), a `.jsh` case in `test/jsh/fixtures/`, or an integration test in `test/integration/`, and a fix's test fails without the fix. Confirm that for a fix: copy the changed tests or fixtures into `$RUNNER_TEMP/base`, build it and run them there.
