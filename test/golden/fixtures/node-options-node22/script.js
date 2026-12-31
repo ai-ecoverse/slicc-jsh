@@ -5,6 +5,8 @@
 // node-options-errors-node22: each half's ~25 children start in under
 // 30 s on the old kernels' cert lanes, where each takes about 0.4 s, #241.)
 const { spawnSync } = require('child_process');
+const { unlinkSync, writeFileSync } = require('fs');
+const { join } = require('path');
 const run = (nodeOptions, args) => {
   const env = { ...process.env, NODE_OPTIONS: nodeOptions };
   const r = spawnSync(process.execPath, args, { cwd: __dirname, encoding: 'utf8', env, argv0: 'node' });
@@ -21,7 +23,10 @@ run('--stack-trace-limit=3', ['--stack-trace-limit=4', 'show.js']);
 run('-r ./r1.js', ['-r', './r2.js', 'show.js']);
 run('--require=./r1.js --import ./i1.mjs', ['show.js']);
 run('--require "./r q.js"', ['show.js']);
+const quoted = join(__dirname, 'r"q.js');
+writeFileSync(quoted, "console.log('preload with a quote');\n");
 run('-r "./r\\"q.js"', ['show.js']);
+unlinkSync(quoted);
 run('"--no-deprecation"', ['show.js']);
 run('--no-dep"recation"', ['show.js']);
 run('--no_deprecation', ['show.js']);

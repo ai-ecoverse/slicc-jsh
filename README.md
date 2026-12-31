@@ -61,7 +61,29 @@ curl -fsSL https://raw.githubusercontent.com/ai-ecoverse/slicc-jsh/main/install.
 
 Only a `sha512-` value is accepted; other algorithms and malformed values are refused before anything is downloaded. The pin covers the jsh tarball, not the installer script or the private Node.
 
-**Windows** isn't covered yet: [ai-ecoverse/slicc-jsh#127](https://github.com/ai-ecoverse/slicc-jsh/issues/127). With npm, `jsh file.jsh` runs through npm's `.cmd` shim.
+### On Windows
+
+In PowerShell (Windows PowerShell 5.1 or PowerShell 7), on Windows 10 1803 or later:
+
+```powershell
+irm https://raw.githubusercontent.com/ai-ecoverse/slicc-jsh/main/install.ps1 | iex
+```
+
+[`install.ps1`](install.ps1) does what `install.sh` does, without admin rights:
+
+- **Node.** It uses the `node` on `PATH` if that is Node 22 or later. If not, it asks before it downloads the latest Node 22 LTS (x64 or arm64) from nodejs.org into `%LOCALAPPDATA%\jsh\node`, checked against `SHASUMS256.txt`. No flag skips the question. With no terminal, it stops and says how to install Node 22.
+- **jsh.** It checks the tarball against the registry's sha512 `integrity` and unpacks it to `%LOCALAPPDATA%\jsh\lib\node_modules\@ai-ecoverse\slicc-jsh`. A failed upgrade keeps the old one.
+- **The `jsh` command.** It writes `jsh.cmd` and `jsh.ps1` to `%LOCALAPPDATA%\jsh\bin`, and asks before it adds that directory to your user `PATH`. Where Windows PowerShell's execution policy refuses scripts (`Restricted`, the default on Windows clients), it leaves `jsh.ps1` out, because PowerShell would pick it over `jsh.cmd` and then refuse to run it.
+
+Run it again to upgrade. It reads the same variables as `install.sh`, with `%LOCALAPPDATA%\jsh` and `%JSH_HOME%\bin` as the defaults for `JSH_HOME` and `JSH_BIN_DIR`, and takes `-Version`, `-Integrity` and `-Uninstall`:
+
+```powershell
+$install = [scriptblock]::Create((irm https://raw.githubusercontent.com/ai-ecoverse/slicc-jsh/main/install.ps1))
+& $install -Version 0.37.1 -Integrity sha512-…
+& $install -Uninstall
+```
+
+`-Uninstall` removes `JSH_HOME`, the shims and the `PATH` entry, if the installer added it.
 
 ### With npm
 
@@ -206,6 +228,7 @@ The files in `test/integration/` are `node:test` suites on slicc-kernel's Node e
 - `node-parallel.test.mjs`: a slice of Node v22.22.0's own `test/parallel` with Node's `test/common`; every file passes but the known gaps it lists;
 - `browser-*.test.mjs`: the kernel in a Chromium tab, with slicc-jsh and `@ai-ecoverse/sliccy-browser` installed by `pnpm add -g`; `sliccy:browser` and its skills corpus, compared with the host `jsh`. `JSH_TARBALL=/path/to.tgz` and `SLICCY_BROWSER` (a version or a local tarball) pin a release. Chrome runs headless unless `CI` is set; `SLICC_HEADLESS=1` or `0` overrides;
 - `install.test.mjs`: `install.sh` in throwaway `HOME`s, against the published package (needs curl, Node 22+, python3 and perl);
+- `test/install/windows.test.mjs`: `install.ps1` in Windows PowerShell 5.1 and PowerShell 7, on Windows only (`npm run test:windows`). It changes the user's `PATH` and execution policy and puts them back;
 - `package.test.mjs`: the tarball `npm pack` makes from a copy of the checkout: `NOTICE`, the files it ships, no `prepare` or `prepack`, and a global install running a `#!/usr/bin/env jsh` script.
 
 Run one with `node --test --test-timeout=900000 --test-global-setup=node_modules/@ai-ecoverse/slicc-shared-web/harness/global.mjs test/integration/<file>.test.mjs`.
@@ -232,7 +255,7 @@ lockf -k /tmp/slicc-heavy.lock scripts/mem-guard.sh node --test test/integration
 
 `.github/workflows/ci.yml` is one caller of [slicc-shared-web's pipeline](https://github.com/ai-ecoverse/slicc-shared-web#pipeline), on Node 26 (the kernel's `engines`; the baselines bring their own Node 22.22.0):
 
-- **pull requests:** `npm run lint` (with `shellcheck` on `install.sh`), then `npm test` with the files of `test/integration/` split by timing over 4 shards, then a Claude and a Codex review. `ci / integration` and `ci / review` are the checks to require;
+- **pull requests:** `npm run lint` (with `shellcheck` on `install.sh`), then `npm test` with the files of `test/integration/` split by timing over 4 shards and `npm run test:windows` on `windows-latest`, then a Claude and a Codex review. `ci / integration` and `ci / review` are the checks to require;
 - **the merge queue:** lint and the tests again, on the tree that lands;
 - **a push to `main`:** [semantic-release](https://semantic-release.gitbook.io/) takes the version from the conventional commits since the last `v*` tag and publishes to npm with provenance, through npm trusted publishing from `ci.yml`.
 

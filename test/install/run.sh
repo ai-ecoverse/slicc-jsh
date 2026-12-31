@@ -162,6 +162,19 @@ case_no_node() {
   grep -qF 'is too old; jsh needs Node 22' "$work/old.txt" || fail "old-node output: $(cat "$work/old.txt")"
   grep -qF 'https://nodejs.org' "$work/old.txt" || fail "old-node output lacks instructions"
   pass "Node 18, no terminal: clean failure with instructions"
+
+  h=$(fresh_home windows)
+  mkdir -p "$work/windows-bin" "$h/.jsh/node/bin"
+  printf '#!/bin/sh\necho MINGW64_NT-10.0\n' >"$work/windows-bin/uname"
+  printf '#!/bin/sh\n' >"$h/.jsh/node/bin/node"
+  chmod +x "$work/windows-bin/uname" "$h/.jsh/node/bin/node"
+  printf 'slicc-jsh install.sh\n' >"$h/.jsh/.installed-by"
+  if HOME="$h" PATH="$work/windows-bin:$sb" no_tty sh "$installer" >"$work/windows.txt" 2>&1; then
+    fail "an install on Windows succeeded"
+  fi
+  grep -qF 'irm https://raw.githubusercontent.com/ai-ecoverse/slicc-jsh/main/install.ps1 | iex' "$work/windows.txt" ||
+    fail "Windows output: $(cat "$work/windows.txt")"
+  pass "on Windows: points at install.ps1"
 }
 
 case_pty() {

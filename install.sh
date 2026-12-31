@@ -17,7 +17,7 @@
 #   JSH_VERSION  the slicc-jsh version to install      (default: the latest)
 #   JSH_INTEGRITY  the sha512 SRI the tarball must have (default: none)
 #
-# Windows: ai-ecoverse/slicc-jsh#127.
+# Windows: install.ps1.
 #
 # Everything runs from main(), called on the last line, so a truncated
 # download runs nothing.
@@ -157,7 +157,7 @@ platform() {
     Darwin) os=darwin ;;
     Linux) os=linux ;;
     MINGW* | MSYS* | CYGWIN* | Windows*)
-      die "Windows is not supported by this script yet (ai-ecoverse/slicc-jsh#127); use npm i -g $PKG"
+      die "on Windows, use install.ps1 in PowerShell: irm ${INSTALL_URL%.sh}.ps1 | iex"
       ;;
     *) die "unsupported OS: $(uname -s)" ;;
   esac
