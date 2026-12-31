@@ -101,7 +101,7 @@ function installJshGlobals(bindings) {
 
 /**
  * Platform promises that settle on work outside JS (WebCrypto, WebAssembly
- * compilation, WebGPU, WebCodecs) keep the program alive while pending, as Node's thread-pool
+ * compilation, WebGPU, WebCodecs, createImageBitmap) keep the program alive while pending, as Node's thread-pool
  * requests do. Returns the undo.
  */
 function trackPlatformAsync(handles) {
@@ -150,6 +150,7 @@ function trackPlatformAsync(handles) {
     wrap(globalThis.GPUDevice?.prototype, ['createComputePipelineAsync', 'createRenderPipelineAsync', 'popErrorScope']);
     wrap(globalThis.GPUShaderModule?.prototype, ['getCompilationInfo']);
   }
+  wrap(globalThis, ['createImageBitmap']);
   trackWebCodecs(handles, { wrap, undo });
   // CompressionStream / DecompressionStream: the platform's (de)compression
   // runs off the program's thread (Node's zlib on the threadpool), and

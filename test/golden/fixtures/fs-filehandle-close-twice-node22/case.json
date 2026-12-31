@@ -1,0 +1,5 @@
+{
+  "description": "FileHandle.close() called again: while the first close waits for an operation it is the same promise, afterwards (also after a close that failed) it resolves",
+  "argv": ["script.js"],
+  "shim": true
+}

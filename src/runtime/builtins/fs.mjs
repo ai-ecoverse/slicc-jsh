@@ -2446,9 +2446,9 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         toUnixTimestamp(atime, 'atime');
         toUnixTimestamp(mtime, 'mtime');
       },
-      async close() {
-        ensureOpen('close');
-        await (closing ??= closeWhenIdle());
+      close() {
+        if (closed) return Promise.resolve();
+        return (closing ??= closeWhenIdle());
       },
       async [Symbol.asyncDispose ?? Symbol.for('nodejs.asyncDispose')]() {
         if (!closed) await handle.close();
