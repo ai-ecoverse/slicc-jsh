@@ -4,6 +4,7 @@
  */
 import { ioMicrotask as queueMicrotask, ioSettled, makeCallback } from '../callback-scope.mjs';
 import { trackPromise } from '../async-handles.mjs';
+import { EventEmitter } from './events.mjs';
 import { createCp } from './fs-cp.mjs';
 import { createStatWatchers } from './fs-watchers.mjs';
 import { createFsWatch } from './fs-watch.mjs';
@@ -2387,6 +2388,8 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     },
   };
 
+  class FileHandle extends EventEmitter {}
+
   function createFileHandle(fd) {
     let closed = false;
     const ensureOpen = (syscall) => {
@@ -2402,15 +2405,21 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
     let inFlight = 0;
     let onIdle = null;
     let closing = null;
-    const closeWhenIdle = async () => {
-      if (inFlight > 0) {
-        await new Promise((resolve) => {
-          onIdle = resolve;
-        });
-      }
-      closed = true;
-      syncApi.closeSync(fd);
-    };
+    const closeWhenIdle = () =>
+      new Promise((resolve, reject) => {
+        const closeNow = () => {
+          onIdle = null;
+          closed = true;
+          try {
+            syncApi.closeSync(fd);
+            resolve();
+          } catch (err) {
+            reject(err);
+          }
+        };
+        if (inFlight === 0) closeNow();
+        else onIdle = closeNow;
+      });
     const settled = () => {
       inFlight -= 1;
       if (inFlight === 0) onIdle?.();
@@ -2422,8 +2431,8 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       return result;
     };
 
-    const handle = {
-      fd,
+    const handle = new FileHandle();
+    const methods = {
       async read(buffer, offset, length, position) {
         ensureOpen('read');
         if (!ArrayBuffer.isView(buffer)) {
@@ -2461,15 +2470,15 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
         await syncApi.writeFileSync(fd, data, options, LATER);
       },
       async appendFile(data, options) {
-        ensureOpen('appendFile');
+        ensureOpen('writeFile');
         await syncApi.writeFileSync(fd, data, options, LATER);
       },
       async stat(options) {
-        ensureOpen('stat');
+        ensureOpen('fstat');
         return syncApi.fstatSync(fd, options);
       },
       async truncate(len = 0) {
-        ensureOpen('truncate');
+        ensureOpen('ftruncate');
         syncApi.ftruncateSync(fd, len);
       },
       async readFile(options) {
@@ -2498,17 +2507,24 @@ export function createFs({ ctx, path, process, Buffer, handles, getStream, timer
       },
       close() {
         if (closed) return Promise.resolve();
-        return (closing ??= closeWhenIdle());
+        if (!closing) {
+          closing = closeWhenIdle();
+          handle.emit('close');
+        }
+        return closing;
       },
       async [Symbol.asyncDispose ?? Symbol.for('nodejs.asyncDispose')]() {
         if (!closed) await handle.close();
       },
     };
-    for (const name of Object.keys(handle)) {
-      if (typeof handle[name] !== 'function') continue;
-      const method = name === 'close' ? handle.close : inUse(handle[name]);
-      handle[name] = { [name]: (...args) => track(method(...args)) }[name];
+    for (const name of Object.keys(methods)) {
+      const method = name === 'close' ? methods.close : inUse(methods[name]);
+      methods[name] = { [name]: (...args) => track(method(...args)) }[name];
     }
+    for (const name of Reflect.ownKeys(methods)) {
+      Object.defineProperty(handle, name, { value: methods[name], writable: true, enumerable: name === 'close', configurable: true });
+    }
+    Object.defineProperty(handle, 'fd', { get: () => (closed ? -1 : fd), enumerable: false, configurable: true });
     fileHandles.add(handle);
     return handle;
   }

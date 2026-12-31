@@ -1,0 +1,5 @@
+{
+  "description": "a closed FileHandle: fd is -1, each method's error names Node's syscall, and close() emits 'close' once, at once",
+  "argv": ["script.js"],
+  "shim": true
+}
