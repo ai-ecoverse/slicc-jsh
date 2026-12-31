@@ -105,3 +105,11 @@ test('engines.slicc-kernel is the kernel CI tests, and Renovate moves it with th
   const found = manager.matchStrings.flatMap((s) => [...raw.matchAll(new RegExp(s, 'g'))].map((m) => m.groups.currentValue));
   assert.deepEqual(found, [kernel]);
 });
+
+test('a release attaches both installers, which get.sliccy.ai serves from the latest release', async () => {
+  const releaserc = JSON.parse(await read('.releaserc.json'));
+  const github = releaserc.plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === '@semantic-release/github');
+  const assets = github[1].assets.map((asset) => asset.path);
+  assert.deepEqual(assets, ['install.sh', 'install.ps1']);
+  for (const path of assets) assert.ok((await read(path)).length > 0, path);
+});
