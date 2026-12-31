@@ -315,6 +315,7 @@ export function createFetch(ctx, { handles, getHttp, getHttps, getZlib, tlsLimit
       const url = new URL(request.url);
       if (isBadPort(url)) throw fetchFailed(new Error('bad port'));
       if (getHttp) target = route(url);
+      if (target?.proxy && request.redirect !== 'follow') target = null;
     }
     if (target) {
       const result = await track(loopbackFetch({ getHttp, getHttps, getZlib, route }, request, target, init?.headers));

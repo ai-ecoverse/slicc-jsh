@@ -1,7 +1,7 @@
 /**
  * `sliccy:http`, ported from slicc's
  * `packages/webapp/src/kernel/realm/http-global.ts`: `http.client({ baseUrl,
- * token, headers, retry, timeoutMs })` over the engine's `fetch`.
+ * token, headers, redirect, retry, timeoutMs })` over the engine's `fetch`.
  */
 
 export class HttpError extends Error {
@@ -104,7 +104,83 @@ function serializeBody(body, headers) {
   return String(body);
 }
 
-export function createHttp({ fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+const MAX_REDIRECTS = 20;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const BODY_HEADER = /^content-(?:encoding|language|length|location|type)$/i;
+const DROPPED_BY_FETCH = /^(?:authorization|cookie|host|proxy-authorization)$/i;
+const SECRET_HEADER =
+  /^(?!(?:x-)?idempotency-key$).*(?:auth(?:entication|orization)?|cookie|credentials?|jwt|key|pass(?:phrase|word)|secret|token)$/i;
+
+const fetchFailed = (cause) => Object.assign(new TypeError('fetch failed'), { cause });
+
+function redirectTarget(location, from) {
+  const bytes = Uint8Array.from(location, (c) => c.charCodeAt(0));
+  let to;
+  try {
+    to = new URL(/[^\0-\xff]/.test(location) ? location : new TextDecoder().decode(bytes), from);
+  } catch (err) {
+    throw fetchFailed(err);
+  }
+  if (to.protocol !== 'http:' && to.protocol !== 'https:') {
+    throw fetchFailed(new Error('URL scheme must be a HTTP(S) scheme'));
+  }
+  if (to.username || to.password) {
+    throw fetchFailed(new Error('cross origin not allowed for request mode "cors"'));
+  }
+  return to;
+}
+
+function redirected({ body, ...init }, status, otherOrigin) {
+  const toGet =
+    status === 303 ? init.method !== 'GET' : (status === 301 || status === 302) && init.method === 'POST';
+  const kept = Object.entries(init.headers).filter(
+    ([name]) =>
+      !(toGet && BODY_HEADER.test(name)) &&
+      !(otherOrigin && (SECRET_HEADER.test(name) || DROPPED_BY_FETCH.test(name)))
+  );
+  return {
+    ...init,
+    ...(toGet || body === undefined ? {} : { body }),
+    method: toGet ? 'GET' : init.method,
+    headers: Object.fromEntries(kept),
+  };
+}
+
+function createSend(fetch, entersLoopback) {
+  async function unfollowed(url, init) {
+    try {
+      return await fetch(url, { ...init, redirect: 'manual' });
+    } catch (err) {
+      if (err?.cause?.code !== 'ENOTSUP') throw err;
+      return fetch(url, { ...init, redirect: 'error' });
+    }
+  }
+
+  return async function send(url, init) {
+    const follows = init.redirect === undefined || init.redirect === 'follow';
+    for (let hops = 0; ; hops++) {
+      const secret = Object.keys(init.headers).some((k) => SECRET_HEADER.test(k) && !DROPPED_BY_FETCH.test(k));
+      if (!follows || !secret) return fetch(url, init);
+      const resp = await unfollowed(url, init);
+      const location = REDIRECTS.has(resp.status) ? resp.headers.get('location') : null;
+      if (location === null) return resp;
+      await resp.body?.cancel().catch(() => {});
+      if (hops === MAX_REDIRECTS) throw fetchFailed(new Error('redirect count exceeded'));
+      const from = new URL(url);
+      const to = redirectTarget(location, from);
+      if (entersLoopback?.(from, to)) {
+        const cause = new Error(`a redirect from ${from.origin} into the kernel's loopback: ${to.href}`);
+        throw fetchFailed(Object.assign(cause, { code: 'EACCES' }));
+      }
+      init = redirected(init, resp.status, to.origin !== from.origin);
+      url = to.href;
+    }
+  };
+}
+
+export function createHttp({ fetch, entersLoopback, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const send = createSend(fetch, entersLoopback);
+
   function makeClient(config = {}) {
     const retryOn = new Set(config.retry?.on ?? []);
     const maxAttempts = Math.max(1, Math.trunc(config.retry?.maxAttempts ?? 1));
@@ -122,6 +198,8 @@ export function createHttp({ fetch, sleep = (ms) => new Promise((r) => setTimeou
       const body = serializeBody(opts.body, headers);
       const init = { method, headers };
       if (body !== undefined) init.body = body;
+      const redirect = opts.redirect === undefined ? config.redirect : opts.redirect;
+      if (redirect !== undefined) init.redirect = redirect;
 
       for (let attempt = 0; ; attempt++) {
         const timeoutCtl = config.timeoutMs ? new AbortController() : null;
@@ -134,7 +212,7 @@ export function createHttp({ fetch, sleep = (ms) => new Promise((r) => setTimeou
             : (opts.signal ?? timeoutCtl?.signal);
         let resp;
         try {
-          resp = await fetch(url, signal ? { ...init, signal } : init);
+          resp = await send(url, signal ? { ...init, signal } : init);
         } finally {
           if (timeoutId !== null) clearTimeout(timeoutId);
         }

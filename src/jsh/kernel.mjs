@@ -8,6 +8,7 @@
  */
 import { realMainPath } from '../runtime/realpath.mjs';
 import { syntaxReport } from '../runtime/syntax-report.mjs';
+import { entersLoopback } from '../runtime/web/loopback.mjs';
 import { sliccyNamespace } from './sliccy/index.mjs';
 import { JSH_PARAMS, JSH_USAGE, JSH_VERSION, parseJshArgv, runJsh } from './run.mjs';
 
@@ -145,6 +146,7 @@ export async function runKernelJsh(ctx, rt, givenFilename) {
     spawn: kernelSpawn(ctx, process, rt.track),
     shell: ['sh', '-c'],
     fetch: rt.fetch,
+    entersLoopback,
     exit: (code) => process.exit(code),
     started: (body) => rt.setEntry(body, 'jsh'),
   };

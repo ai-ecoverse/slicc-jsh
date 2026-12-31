@@ -124,8 +124,22 @@ node script.mjs
 | `cli`, `fmt`, `time`, `pool` | the same code as SLICC v6 |
 | `color` | on when stdout is a terminal; `FORCE_COLOR` and `NO_COLOR` change that |
 | `exec` | `exec(cmd)` through the shell, `exec.spawn(argv)` without one; results are `{ stdout, stderr, exitCode }` |
-| `http` | v6's `http.client`, over `fetch` |
+| `http` | v6's `http.client`, over `fetch`, with [`redirect`](#redirects-and-secrets-in-sliccyhttp) as an option of the client and of a request |
 | `skill` | `dir` is the script's directory, and `config()` reads and writes `.config` there; `root` is the skill folder (the parent of a `scripts/` directory), with `refs` and `assets` in it; `token(id, params)` runs [`jerk`](https://github.com/ai-ecoverse/slicc-jerk) `<id> get --reveal`, with `-p key=value` for each entry of the optional `params` bag (`skill.token('aem', { org, site })`), and returns the token, or throws jerk's message with `err.exitCode` (3: sign in with `jerk <id> create`) |
+
+#### Redirects and secrets in `sliccy:http`
+
+`redirect` takes `fetch`'s values, on the client or on one request (which wins):
+
+```js
+const api = http.client({ baseUrl, headers: { 'X-Api-Key': key }, redirect: 'error' });
+await api.post('/token', { body: { refresh_token } });
+await api.get('/file', { redirect: 'follow' });
+```
+
+- **`'error'`** fails at a redirect with `fetch`'s own `TypeError`, not an `HttpError`, and nothing is sent to the next address. Use it for a request with a secret in its body: a 307 or 308 sends the body on to any host.
+- **`'follow'`** (the default) follows. On the way to another origin `fetch` drops `Authorization`, `Proxy-Authorization` and `Cookie`; `sliccy:http` also drops every header whose name ends in `key`, `token`, `secret`, `auth`, `authorization`, `authentication`, `password`, `passphrase`, `credential(s)`, `jwt` or `cookie`, except `Idempotency-Key`. In a browser, where a page can't see where a redirect goes, a request with such a header fails at any redirect, as with `'error'`. One with only `Authorization` is followed there too.
+- **`'manual'`** gives the redirect as an `HttpError` with its status. A browser refuses it (`ENOTSUP`).
 
 Any other `sliccy:<name>` is the package `@ai-ecoverse/sliccy-<name>`, else `sliccy-<name>`. jsh looks for it in this order:
 
